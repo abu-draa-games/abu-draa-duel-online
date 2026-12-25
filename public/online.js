@@ -56,14 +56,17 @@
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
       img: '' },
     e001: { name: 'البحث عن المختوم', kind: 's', fx: 5,
-      fxText: 'سحر حصري: هات جزء ناقص من المختوم الأبدي من مجموعتك لإيدك.',
+      fxText: 'سحر حصري: هات جزئين ناقصين من المختوم الأبدي من مجموعتك لإيدك.',
       img: 'assets/cards/s002.webp' },
     e002: { name: 'عين المختوم', kind: 's', fx: 6,
-      fxText: 'سحر حصري: اسحب كارتين من مجموعتك.',
+      fxText: 'سحر حصري: اسحب 3 كروت من مجموعتك.',
       img: 'assets/cards/s007.webp' },
     e003: { name: 'إحياء المختوم', kind: 's', fx: 7,
-      fxText: 'سحر حصري: رجّع جزء ناقص من المختوم الأبدي من المقبرة لإيدك، ولو مش هناك هاته من مجموعتك.',
-      img: 'assets/cards/s012.webp' }
+      fxText: 'سحر حصري: رجّع جزئين ناقصين من المختوم الأبدي من المقبرة لإيدك، ولو مش هناك هاتهم من مجموعتك.',
+      img: 'assets/cards/s012.webp' },
+    e004: { name: 'نداء المختوم', kind: 's', fx: 8,
+      fxText: 'سحر حصري: هات جزء ناقص من المختوم الأبدي من مجموعتك لإيدك واسحب كارتين.',
+      img: 'assets/cards/s017.webp' }
   };
   Object.keys(EXCLUSIVE).forEach(function (id) { if (id[0] !== 'e') EXCLUSIVE[id].img = exImg(id); });
   var EXCLUSIVE_IDS = Object.keys(EXCLUSIVE);
@@ -119,36 +122,41 @@
     return SEALED_IDS.filter(function (id) {
       return side.hand.some(function (c) { return c.id === id; }); });
   }
-  function takeSealedLocal(side) {
-    var have = sealedInHand(side);
-    for (var i = 0; i < SEALED_IDS.length; i++) {
+  function takeSealedLocal(side, count) {
+    var have = sealedInHand(side), got = 0;
+    for (var i = 0; i < SEALED_IDS.length && got < (count || 1); i++) {
       var id = SEALED_IDS[i];
       if (have.indexOf(id) >= 0) continue;
       var at = side.deck.indexOf(id);
-      if (at >= 0) { side.deck.splice(at, 1); side.hand.push(cardOf(id)); return id; }
+      if (at >= 0) { side.deck.splice(at, 1); side.hand.push(cardOf(id)); got++; }
     }
-    return null;
+    return got;
   }
+  function safeDrawLocal(side, n) { draw(side, Math.min(n, side.deck.length)); }
   var _resolveSpell = resolveSpell;
   resolveSpell = function (c, self, foe, mine) {
-    if (c.fx !== 5 && c.fx !== 6 && c.fx !== 7) return _resolveSpell(c, self, foe, mine);
+    if (c.fx !== 5 && c.fx !== 6 && c.fx !== 7 && c.fx !== 8) return _resolveSpell(c, self, foe, mine);
     showPreview(c); revealCardFx(c, 'سحر اتفعّل!');
     if (mine) yugiSay('spell');
     var who = mine ? 'إنت' : G.oppName;
-    if (c.fx === 6) { draw(self, 2); say(who + ' فعّل عين المختوم: سحب كارتين!'); }
-    else {
-      var got = takeSealedLocal(self);
-      if (got) say(who + ' فعّل ' + c.label + ': جاب جزء من المختوم الأبدي لإيده!');
-      else { draw(self, 1); say(who + ' فعّل ' + c.label + ': مفيش جزء ناقص في المجموعة، سحب كارت بدل كده'); }
-      if (mine) { var ids = G.me.hand.map(function (x) { return x.id; });
-        if (SEALED_IDS.every(function (id) { return ids.indexOf(id) >= 0; })) { G.sealedWin = true; checkEnd(); } }
+    if (c.fx === 6) { safeDrawLocal(self, 3); say(who + ' فعّل عين المختوم: سحب 3 كروت!'); }
+    else if (c.fx === 8) {
+      var got1 = takeSealedLocal(self, 1);
+      safeDrawLocal(self, 2);
+      say(who + ' فعّل نداء المختوم: ' + (got1 ? 'جاب جزء من المختوم الأبدي لإيده' : 'مفيش جزء ناقص') + ' وسحب كارتين!');
+    } else {
+      var got = takeSealedLocal(self, 2);
+      if (got) say(who + ' فعّل ' + c.label + ': جاب ' + got + ' جزء من المختوم الأبدي لإيده!');
+      else { safeDrawLocal(self, 2); say(who + ' فعّل ' + c.label + ': مفيش جزء ناقص في المجموعة، سحب كارتين بدل كده'); }
     }
+    if (mine) { var ids = G.me.hand.map(function (x) { return x.id; });
+      if (SEALED_IDS.every(function (id) { return ids.indexOf(id) >= 0; })) { G.sealedWin = true; checkEnd(); } }
     render();
   };
   var _spellBlockReason = spellBlockReason;
   spellBlockReason = function (c, self, foe) {
     if (c.fx === 6 && !self.deck.length) return 'مجموعتك خلصت، مفيش كارت تسحبه';
-    if (c.fx === 5 || c.fx === 7) return null;
+    if (c.fx === 5 || c.fx === 7 || c.fx === 8) return null;
     return _spellBlockReason(c, self, foe);
   };
 

@@ -43,7 +43,7 @@ async function main() {
     const rare = decks[0], exo = decks[1];
     ['g001','g002','g003','x001','x002','x003','x004','x005'].forEach((id) =>
       assert.ok(rare.deck.includes(id), 'rare deck has ' + id));
-    ['x001','x002','x003','x004','x005','e001','e002','e003'].forEach((id) =>
+    ['x001','x002','x003','x004','x005','e001','e002','e003','e004'].forEach((id) =>
       assert.ok(exo.deck.includes(id), 'exodia deck has ' + id));
     console.log('decks:', decks.map((d) => d.name + ' (' + d.deck.length + ')').join(' | '));
 
@@ -77,36 +77,45 @@ async function main() {
     }
     console.log('art auth ok');
 
-    // Exodia effects in a real synced match: search/draw/recover.
+    // Buffed Exodia effects in a real synced match: search 2 / draw 3 /
+    // recover 2 assembling all five pieces, plus e004 search+draw.
     const duel = require('./duel');
     const mohamed = { id: 901, username: 'Mohamed Alnaghi' };
     const friend = { id: 902, username: 'Friend' };
     const filler = Array.from({ length: 35 }, (_, i) => 'm' + String((i % 10) + 2).padStart(3, '0'));
-    // Deck engineered: opening hand gets e001,e002,e003 + 2 filler (shuffle
-    // is random, so instead directly set state after creation).
     const m = duel.createMatch(mohamed, friend, exo.deck, filler.concat(['s001','s002','s003','s004','s005']));
     const me = m.players[0];
     me.hand = ['e001', 'e002', 'e003', 'x001', 'm002'];
-    me.deck = ['x002', 'x003', 'x004', 'x005', 'm003', 'm006', 'm007', 'm012', 'm016'];
-    me.grave = [];
+    me.deck = ['x002', 'x003', 'm003', 'm006', 'm007', 'm012', 'm016', 'm020'];
+    me.grave = ['x004', 'x005'];
     m.phase = 'M1'; m.turn = 0;
-    let err = duel.applyAction(m, 0, { type: 'spell', handIdx: 0 }); // e001 search
+    let err = duel.applyAction(m, 0, { type: 'spell', handIdx: 0 }); // e001 search 2
     assert.strictEqual(err, null, 'search spell ' + err);
-    assert.ok(me.hand.includes('x002'), 'search brought sealed part, hand=' + me.hand);
+    assert.ok(me.hand.includes('x002') && me.hand.includes('x003'),
+      'search brought TWO sealed parts, hand=' + me.hand);
     const before = me.hand.length;
-    err = duel.applyAction(m, 0, { type: 'spell', handIdx: me.hand.indexOf('e002') }); // draw 2
+    err = duel.applyAction(m, 0, { type: 'spell', handIdx: me.hand.indexOf('e002') }); // draw 3
     assert.strictEqual(err, null, 'draw spell ' + err);
-    assert.strictEqual(me.hand.length, before + 1, 'draw2 net +1 after playing spell');
-    // Recover: put a missing sealed part in graveyard, remove from deck.
-    const missing = ['x001','x002','x003','x004','x005'].filter((id) => !me.hand.includes(id));
-    assert.ok(missing.length >= 1);
-    me.deck = me.deck.filter((id) => id !== missing[0]);
-    me.grave.push(missing[0]);
-    err = duel.applyAction(m, 0, { type: 'spell', handIdx: me.hand.indexOf('e003') });
+    assert.strictEqual(me.hand.length, before + 2, 'draw3 net +2 after playing spell');
+    err = duel.applyAction(m, 0, { type: 'spell', handIdx: me.hand.indexOf('e003') }); // recover 2
     assert.strictEqual(err, null, 'recover spell ' + err);
-    assert.ok(me.hand.includes(missing[0]), 'recover returned sealed part from grave');
-    assert.ok(!me.grave.includes(missing[0]), 'grave consumed');
+    assert.ok(me.hand.includes('x004') && me.hand.includes('x005'),
+      'recover returned TWO sealed parts from grave, hand=' + me.hand);
+    assert.ok(m.over && m.winner === 0, 'assembling all five pieces wins immediately');
     console.log('exodia effects ok: hand', me.hand.join(','));
+    // e004 نداء المختوم: search 1 + draw 2.
+    const m2 = duel.createMatch({ id: 903, username: 'Mohamed Alnaghi' }, { id: 904, username: 'Friend2' },
+      exo.deck, filler.concat(['s001','s002','s003','s004','s005']));
+    const me2 = m2.players[0];
+    me2.hand = ['e004', 'x001', 'm002', 'm003', 'm006'];
+    me2.deck = ['x002', 'm007', 'm012', 'm016', 'm020'];
+    me2.grave = [];
+    m2.phase = 'M1'; m2.turn = 0;
+    err = duel.applyAction(m2, 0, { type: 'spell', handIdx: 0 });
+    assert.strictEqual(err, null, 'combo spell ' + err);
+    assert.ok(me2.hand.includes('x002'), 'combo searched a sealed part');
+    assert.strictEqual(me2.hand.length, 7, 'combo net +2 (search 1 + draw 2 - spell)');
+    console.log('e004 combo ok: hand', me2.hand.join(','));
     console.log('ALL EXCLUSIVE TESTS PASSED');
   } finally { server.kill(); }
 }

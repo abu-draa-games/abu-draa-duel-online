@@ -15,7 +15,7 @@ const SESSION_DAYS = 30;
 const ONLINE_WINDOW_MS = 45 * 1000; // heartbeat every ~15s from the client
 const EXCLUSIVE_EMAIL = 'mohamedalnaghiii@gmail.com';
 const EXCLUSIVE_USERNAME = 'Mohamed Alnaghi';
-const EXCLUSIVE_IDS = ['g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005', 'e001', 'e002', 'e003'];
+const EXCLUSIVE_IDS = ['g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005', 'e001', 'e002', 'e003', 'e004'];
 // Mohamed's private ready deck — only ever sent to the exclusive account.
 // 22 monsters (3 gods + 5 sealed parts + strongest rare monsters, with
 // 2400-ATK normal-summon monsters as tribute fodder) + 10 spells + 8 traps.
@@ -31,21 +31,21 @@ const SPECIAL_DECK = [
   't002', 't006', 't010',                   // تدمير الوحش المهاجم
   't001', 't005', 't003', 't007', 't004',   // إلغاء / تنصيف هجوم / ضرر
 ];
-// Second private deck: built to assemble the sealed one fast — search,
+// Second private deck: built to assemble the sealed one in ~2-3 turns — search,
 // draw and recover spells, high-DEF stall monsters, stall traps.
 const EXODIA_DECK_NAME = 'مجموعة إكسوديا 🧩';
 const EXODIA_DECK = [
   'x001', 'x002', 'x003', 'x004', 'x005',
   'm068', 'm028', 'm012', 'm038', 'm071', 'm026', 'm067', 'm050', 'm074', // دفاع عالي
-  'e001', 'e001', 'e001',   // بحث عن جزء المختوم
-  'e002', 'e002', 'e002',   // سحب كارتين
-  'e003', 'e003',           // إحياء جزء المختوم من المقبرة
+  'e001', 'e001', 'e001',   // بحث عن جزئين من المختوم
+  'e002', 'e002', 'e002',   // سحب 3 كروت
+  'e003', 'e003', 'e003',   // إحياء/بحث عن جزئين من المختوم
+  'e004', 'e004', 'e004',   // بحث عن جزء + سحب كارتين
   's002', 's007', 's012', 's017', // سحب كارت
   's003', 's008',           // تدمير أقوى وحش عند الخصم
-  's001', 's006',           // شفاء
   't001', 't005', 't009', 't013', // إلغاء هجوم
   't002', 't006', 't010',   // تدمير المهاجم
-  't003', 't007', 't004',   // تنصيف هجوم / ضرر
+  't003',                  // تنصيف هجوم
 ];
 const SPECIAL_DECKS = [
   { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK },

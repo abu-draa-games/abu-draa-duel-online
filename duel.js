@@ -13,9 +13,10 @@ const EXCLUSIVE = {
   x003:{atk:200,def:300,level:1,tributes:0,sealed:true},
   x004:{atk:200,def:300,level:1,tributes:0,sealed:true},
   x005:{atk:200,def:300,level:1,tributes:0,sealed:true},
-  // Exclusive Exodia-support spells: fx5 search sealed, fx6 draw 2,
-  // fx7 recover sealed from graveyard (or search it from the deck).
-  e001:{kind:'s',fx:5}, e002:{kind:'s',fx:6}, e003:{kind:'s',fx:7},
+  // Exclusive Exodia-support spells (buffed: assemble in ~2-3 turns):
+  // fx5 search 2 sealed, fx6 draw 3, fx7 recover/search 2 sealed,
+  // fx8 search 1 sealed + draw 2.
+  e001:{kind:'s',fx:5}, e002:{kind:'s',fx:6}, e003:{kind:'s',fx:7}, e004:{kind:'s',fx:8},
 };
 const SEALED=['x001','x002','x003','x004','x005'];
 const PHASES=['DP','SP','M1','BP','M2','EP'];
@@ -135,27 +136,36 @@ function advance(m,idx){
   return null;
 }
 function sealedMissing(self){return SEALED.filter(id=>!self.hand.includes(id));}
-function takeSealed(m,idx,fromGrave){
-  const self=m.players[idx];
+function takeSealed(m,idx,fromGrave,count){
+  const self=m.players[idx],got=[];
   for(const id of sealedMissing(self)){
+    if(got.length>=(count||1))break;
     let at=fromGrave?self.grave.indexOf(id):-1;
-    if(at>=0){self.grave.splice(at,1);self.hand.push(id);return {id,from:'grave'};}
+    if(at>=0){self.grave.splice(at,1);self.hand.push(id);got.push({id,from:'grave'});continue;}
     at=self.deck.indexOf(id);
-    if(at>=0){self.deck.splice(at,1);shuffle(self.deck);self.hand.push(id);return {id,from:'deck'};}
+    if(at>=0){self.deck.splice(at,1);self.hand.push(id);got.push({id,from:'deck'});}
   }
-  return null;
+  if(got.some(g=>g.from==='deck'))shuffle(self.deck);
+  if(got.length)checkSealed(m,idx);
+  return got;
+}
+function safeDraw(m,idx,n){ // exclusive spells never deck-out their owner
+  const side=m.players[idx];
+  return draw(m,idx,Math.min(n,side.deck.length));
 }
 function resolveSpell(m,idx,cardId){
   const self=m.players[idx],foe=m.players[1-idx],c=cardOf(cardId),who=self.username;
   let msg;
-  if(c.fx===5){const got=takeSealed(m,idx,false);
-    msg=got?who+' فعّل سحر البحث عن المختوم: جاب جزء من المختوم الأبدي من مجموعته لإيده!'
-      :who+' فعّل سحر البحث عن المختوم: مفيش جزء ناقص في المجموعة، سحب كارت بدل كده'; if(!got)draw(m,idx,1);}
-  else if(c.fx===6){msg=who+' فعّل سحر عين المختوم: سحب كارتين!';draw(m,idx,2);}
-  else if(c.fx===7){const got=takeSealed(m,idx,true);
-    msg=got?(got.from==='grave'?who+' فعّل سحر إحياء المختوم: رجّع جزء المختوم من المقبرة لإيده!'
-      :who+' فعّل سحر إحياء المختوم: جاب جزء المختوم من مجموعته لإيده!')
-      :who+' فعّل سحر إحياء المختوم: مفيش جزء ناقص، سحب كارت بدل كده'; if(!got)draw(m,idx,1);}
+  if(c.fx===5){const got=takeSealed(m,idx,false,2);
+    msg=got.length?who+' فعّل سحر البحث عن المختوم: جاب '+got.length+' جزء من المختوم الأبدي من مجموعته لإيده!'
+      :who+' فعّل سحر البحث عن المختوم: مفيش جزء ناقص في المجموعة، سحب كارتين بدل كده'; if(!got.length)safeDraw(m,idx,2);}
+  else if(c.fx===6){msg=who+' فعّل سحر عين المختوم: سحب 3 كروت!';safeDraw(m,idx,3);}
+  else if(c.fx===7){const got=takeSealed(m,idx,true,2);
+    msg=got.length?who+' فعّل سحر إحياء المختوم: رجّع '+got.length+' جزء من المختوم لإيده!'
+      :who+' فعّل سحر إحياء المختوم: مفيش جزء ناقص، سحب كارتين بدل كده'; if(!got.length)safeDraw(m,idx,2);}
+  else if(c.fx===8){const got=takeSealed(m,idx,false,1);
+    msg=who+' فعّل سحر نداء المختوم: '+(got.length?'جاب جزء من المختوم الأبدي لإيده':'مفيش جزء ناقص')+' وسحب كارتين!';
+    if(!m.over)safeDraw(m,idx,2);}
   else if(c.fx===0){self.lp+=1000;msg=who+' فعّل سحر الشفاء: +1000 نقطة حياة';}
   else if(c.fx===1){msg=who+' فعّل سحر: سحب كارت';draw(m,idx,1);}
   else if(c.fx===2){const t=strongest(foe);

@@ -104,4 +104,5 @@ monster's attack is declared exactly once. Tests: `node test-trap.js`
   the exclusive account (opponent sees it only once revealed face-up in duel).
 - Two private ready decks, exclusive account only: «مجموعة محمد الخاصة ⭐»
   (gods + sealed + strongest rare monsters) and «مجموعة إكسوديا 🧩»
-  (search/draw/recover sealed parts: e001/e002/e003 exclusive spells).
+  (fast assembly ~2-3 turns: e001 search 2, e002 draw 3, e003 recover 2,
+  e004 search 1 + draw 2 — exclusive spells, Mohamed only).
