@@ -97,3 +97,11 @@ the same state never replays attack/trap/damage/hologram effects, and each
 monster's attack is declared exactly once. Tests: `node test-trap.js`
 (activate/decline/timeout/duplicate/AI prompt/animation dedup) plus
 `node test-duel.js`.
+
+## Exclusive cards & Mohamed's private decks (v1.3.0)
+- God/sealed card art lives in `private-assets/exclusive/` (NOT public) and is
+  served only via the authenticated `/api/exclusive/cards/<id>.webp` route to
+  the exclusive account (opponent sees it only once revealed face-up in duel).
+- Two private ready decks, exclusive account only: «مجموعة محمد الخاصة ⭐»
+  (gods + sealed + strongest rare monsters) and «مجموعة إكسوديا 🧩»
+  (search/draw/recover sealed parts: e001/e002/e003 exclusive spells).

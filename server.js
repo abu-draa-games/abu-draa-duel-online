@@ -15,7 +15,42 @@ const SESSION_DAYS = 30;
 const ONLINE_WINDOW_MS = 45 * 1000; // heartbeat every ~15s from the client
 const EXCLUSIVE_EMAIL = 'mohamedalnaghiii@gmail.com';
 const EXCLUSIVE_USERNAME = 'Mohamed Alnaghi';
-const EXCLUSIVE_IDS = ['g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005'];
+const EXCLUSIVE_IDS = ['g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005', 'e001', 'e002', 'e003'];
+// Mohamed's private ready deck — only ever sent to the exclusive account.
+// 22 monsters (3 gods + 5 sealed parts + strongest rare monsters, with
+// 2400-ATK normal-summon monsters as tribute fodder) + 10 spells + 8 traps.
+const SPECIAL_DECK_NAME = 'مجموعة محمد الخاصة ⭐';
+const SPECIAL_DECK = [
+  'g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005',
+  'm067', 'm074', 'm056', 'm023',           // ★4 ATK/2400, تنزل عادي
+  'm031', 'm004', 'm047',                   // ★6 ATK/2700
+  'm020', 'm089', 'm091', 'm081', 'm013', 'm040', 'm093', // نادرة 3000-3500
+  's003', 's008', 's013',                   // تدمير أقوى وحش عند الخصم
+  's005', 's010', 's015',                   // استدعاء خاص من غير تضحية
+  's002', 's007', 's004', 's001',           // سحب / قوة / شفاء
+  't002', 't006', 't010',                   // تدمير الوحش المهاجم
+  't001', 't005', 't003', 't007', 't004',   // إلغاء / تنصيف هجوم / ضرر
+];
+// Second private deck: built to assemble the sealed one fast — search,
+// draw and recover spells, high-DEF stall monsters, stall traps.
+const EXODIA_DECK_NAME = 'مجموعة إكسوديا 🧩';
+const EXODIA_DECK = [
+  'x001', 'x002', 'x003', 'x004', 'x005',
+  'm068', 'm028', 'm012', 'm038', 'm071', 'm026', 'm067', 'm050', 'm074', // دفاع عالي
+  'e001', 'e001', 'e001',   // بحث عن جزء المختوم
+  'e002', 'e002', 'e002',   // سحب كارتين
+  'e003', 'e003',           // إحياء جزء المختوم من المقبرة
+  's002', 's007', 's012', 's017', // سحب كارت
+  's003', 's008',           // تدمير أقوى وحش عند الخصم
+  's001', 's006',           // شفاء
+  't001', 't005', 't009', 't013', // إلغاء هجوم
+  't002', 't006', 't010',   // تدمير المهاجم
+  't003', 't007', 't004',   // تنصيف هجوم / ضرر
+];
+const SPECIAL_DECKS = [
+  { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK },
+  { name: EXODIA_DECK_NAME, deck: EXODIA_DECK },
+];
 
 let store = null;
 
@@ -71,12 +106,17 @@ function isExclusive(user) {
     String(user.username || '').trim() === EXCLUSIVE_USERNAME;
 }
 function publicUser(user) {
+  const exclusive = isExclusive(user);
   return {
     username: user.username,
     email: user.email,
-    exclusive: isExclusive(user),
+    exclusive,
     deck: user.deck || null,
     deckName: user.deckName || null,
+    // Private ready deck: exclusive account only, never sent to anyone else.
+    specialDeck: exclusive ? { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK.slice() } : null,
+    specialDecks: exclusive
+      ? SPECIAL_DECKS.map((d) => ({ name: d.name, deck: d.deck.slice() })) : null,
   };
 }
 
@@ -122,7 +162,7 @@ function validDeck(deck, exclusive) {
       if (!m || Number(m[2]) < 1 || Number(m[2]) > 100) return 'في كارت مش معروف في المجموعة: ' + id;
     }
     counts[id] = (counts[id] || 0) + 1;
-    const max = EXCLUSIVE_IDS.includes(id) ? 1 : 3;
+    const max = id[0] === 'e' ? 3 : EXCLUSIVE_IDS.includes(id) ? 1 : 3;
     if (counts[id] > max) return 'ممنوع أكتر من ' + max + ' نسخة من نفس الكارت.';
   }
   return null;
@@ -181,6 +221,38 @@ async function api(req, res, pathname) {
       return sendJson(res, 200, { ok: true });
     }
 
+    if (method === 'GET' && pathname === '/api/special-deck') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      if (!isExclusive(user)) return sendJson(res, 403, { error: 'المجموعة دي خاصة ومش متاحة لحسابك.' });
+      return sendJson(res, 200, { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK.slice(),
+        decks: SPECIAL_DECKS.map((d) => ({ name: d.name, deck: d.deck.slice() })) });
+    }
+
+    const artMatch = /^\/api\/exclusive\/cards\/([gx]00[1-5])\.webp$/.exec(pathname);
+    if ((method === 'GET' || method === 'HEAD') && artMatch) {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const id = artMatch[1];
+      let allowed = isExclusive(user);
+      if (!allowed) {
+        // Opponent may only see the art once Mohamed actually reveals that
+        // card face-up in their shared duel; otherwise it stays hidden.
+        const m = duel.matchForUser(user.id);
+        if (m) {
+          const revealed = m.players.some((pl) =>
+            pl.mon.some((slot) => slot && slot.id === id && !slot.faceDown));
+          const last = m.lastAction || {};
+          allowed = revealed || last.cardId === id || last.targetId === id;
+        }
+      }
+      if (!allowed) return sendJson(res, 403, { error: 'الكارت ده حصري ومش متاح لحسابك.' });
+      const buf = fs.readFileSync(path.join(__dirname, 'private-assets', 'exclusive', id + '.webp'));
+      res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, max-age=86400',
+        'Content-Length': buf.length });
+      return res.end(method === 'HEAD' ? undefined : buf);
+    }
+
     if (method === 'GET' && pathname === '/api/me') {
       const user = await currentUser(req);
       if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
@@ -209,6 +281,8 @@ async function api(req, res, pathname) {
       const err = validDeck(body.deck, isExclusive(user));
       if (err) return sendJson(res, 400, { error: err });
       const deckName = cleanUsername(body.deckName).slice(0, 60) || null;
+      if (!isExclusive(user) && SPECIAL_DECKS.some((d) => d.name === deckName))
+        return sendJson(res, 400, { error: 'المجموعة دي خاصة ومش متاحة لحسابك.' });
       await store.saveDeck(user.id, body.deck, deckName);
       return sendJson(res, 200, { ok: true, deck: body.deck, deckName });
     }
@@ -310,7 +384,9 @@ function serveStatic(req, res, pathname) {
     return res.end('مش موجود');
   }
   if (!staticCache.has(name)) {
-    const buf = fs.readFileSync(path.join(PUBLIC, name));
+    let buf;
+    try { buf = fs.readFileSync(path.join(PUBLIC, name)); }
+    catch { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('مش موجود'); }
     staticCache.set(name, { buf, gz: zlib.gzipSync(buf, { level: 9 }) });
   }
   const { buf, gz } = staticCache.get(name);

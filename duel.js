@@ -13,12 +13,15 @@ const EXCLUSIVE = {
   x003:{atk:200,def:300,level:1,tributes:0,sealed:true},
   x004:{atk:200,def:300,level:1,tributes:0,sealed:true},
   x005:{atk:200,def:300,level:1,tributes:0,sealed:true},
+  // Exclusive Exodia-support spells: fx5 search sealed, fx6 draw 2,
+  // fx7 recover sealed from graveyard (or search it from the deck).
+  e001:{kind:'s',fx:5}, e002:{kind:'s',fx:6}, e003:{kind:'s',fx:7},
 };
 const SEALED=['x001','x002','x003','x004','x005'];
 const PHASES=['DP','SP','M1','BP','M2','EP'];
 const TRAP_TIMEOUT_MS=Math.max(1000,Number(process.env.TRAP_TIMEOUT_MS)||20000);
 function cardOf(id){
-  if(EXCLUSIVE[id]) return {id,kind:'m',...EXCLUSIVE[id]};
+  if(EXCLUSIVE[id]) return {id,kind:EXCLUSIVE[id].kind||'m',...EXCLUSIVE[id]};
   const kind=id[0], n=parseInt(id.slice(1),10);
   if(kind==='m'){const [atk,def]=MON_STATS[n-1];
     const level=atk<=2400?4:atk<=2500?5:atk<=2700?6:atk<=3000?7:8;
@@ -45,7 +48,7 @@ function newSide(user,deckIds){
   const deck=shuffle(deckIds.slice());
   return {userId:user.id,username:user.username,deckIds:deckIds.slice(),
     lp:8000,deck,hand:deck.splice(0,5),
-    mon:[null,null,null,null,null],st:[null,null,null,null,null],
+    mon:[null,null,null,null,null],st:[null,null,null,null,null],grave:[],
     summoned:false,lastSeen:Date.now(),rematch:false};
 }
 function createMatch(fromUser,toUser,fromDeck,toDeck){
@@ -131,13 +134,32 @@ function advance(m,idx){
   bump(m,null,{type:'phase',by:idx,phase:next});
   return null;
 }
+function sealedMissing(self){return SEALED.filter(id=>!self.hand.includes(id));}
+function takeSealed(m,idx,fromGrave){
+  const self=m.players[idx];
+  for(const id of sealedMissing(self)){
+    let at=fromGrave?self.grave.indexOf(id):-1;
+    if(at>=0){self.grave.splice(at,1);self.hand.push(id);return {id,from:'grave'};}
+    at=self.deck.indexOf(id);
+    if(at>=0){self.deck.splice(at,1);shuffle(self.deck);self.hand.push(id);return {id,from:'deck'};}
+  }
+  return null;
+}
 function resolveSpell(m,idx,cardId){
   const self=m.players[idx],foe=m.players[1-idx],c=cardOf(cardId),who=self.username;
   let msg;
-  if(c.fx===0){self.lp+=1000;msg=who+' فعّل سحر الشفاء: +1000 نقطة حياة';}
+  if(c.fx===5){const got=takeSealed(m,idx,false);
+    msg=got?who+' فعّل سحر البحث عن المختوم: جاب جزء من المختوم الأبدي من مجموعته لإيده!'
+      :who+' فعّل سحر البحث عن المختوم: مفيش جزء ناقص في المجموعة، سحب كارت بدل كده'; if(!got)draw(m,idx,1);}
+  else if(c.fx===6){msg=who+' فعّل سحر عين المختوم: سحب كارتين!';draw(m,idx,2);}
+  else if(c.fx===7){const got=takeSealed(m,idx,true);
+    msg=got?(got.from==='grave'?who+' فعّل سحر إحياء المختوم: رجّع جزء المختوم من المقبرة لإيده!'
+      :who+' فعّل سحر إحياء المختوم: جاب جزء المختوم من مجموعته لإيده!')
+      :who+' فعّل سحر إحياء المختوم: مفيش جزء ناقص، سحب كارت بدل كده'; if(!got)draw(m,idx,1);}
+  else if(c.fx===0){self.lp+=1000;msg=who+' فعّل سحر الشفاء: +1000 نقطة حياة';}
   else if(c.fx===1){msg=who+' فعّل سحر: سحب كارت';draw(m,idx,1);}
   else if(c.fx===2){const t=strongest(foe);
-    if(t>=0){foe.mon[t]=null;msg=who+' فعّل سحر التدمير: أقوى وحش عند الخصم اتدمر!';}
+    if(t>=0){foe.grave.push(foe.mon[t].id);foe.mon[t]=null;msg=who+' فعّل سحر التدمير: أقوى وحش عند الخصم اتدمر!';}
     else msg=who+' فعّل سحر التدمير بس مفيش وحوش عند الخصم';}
   else if(c.fx===3){const o=strongest(self);
     if(o>=0){self.mon[o].boost=(self.mon[o].boost||0)+500;msg=who+' فعّل سحر القوة: وحشه كسب 500 هجوم';}
@@ -153,6 +175,7 @@ function resolveSpell(m,idx,cardId){
 }
 function spellBlock(m,idx,c){
   const self=m.players[idx],foe=m.players[1-idx];
+  if((c.fx===1||c.fx===6)&&!self.deck.length)return 'مجموعتك خلصت، مفيش كارت تسحبه';
   if(c.fx===1&&!self.deck.length)return 'مجموعتك خلصت، مفيش كارت تسحبه';
   if(c.fx===2&&!fieldIdx(foe).length)return 'مفيش وحوش عند الخصم تدمرها';
   if(c.fx===3&&!fieldIdx(self).length)return 'لازم وحش عندك في الملعب عشان تزود هجومه';
@@ -187,11 +210,11 @@ function resolveAttack(m,p,activate,timedOut){
     if(!trap||trap.id!==p.trapId){ // trap vanished meanwhile: attack proceeds
       action.trapGone=true;
     }else{
-      foe.st[p.trapSlot]=null; // consumed exactly once, before effects
+      foe.st[p.trapSlot]=null;foe.grave.push(trap.id); // consumed exactly once
       action.trapId=trap.id;action.trapSlot=p.trapSlot;
       const fx=cardOf(trap.id).fx;
       if(fx===0){bump(m,foe.username+' فعّل فخ: هجوم '+self.username+' اتلغى!',action);return null;}
-      if(fx===1){self.mon[ai]=null;
+      if(fx===1){self.grave.push(self.mon[ai].id);self.mon[ai]=null;
         bump(m,foe.username+' فعّل فخ: وحش '+self.username+' المهاجم اتدمر!',action);
         checkEnd(m);return null;}
       if(fx===2){atk.boost=(atk.boost||0)-Math.floor(atkVal/2);atkVal=atkCard.atk+atk.boost;
@@ -212,14 +235,14 @@ function resolveAttack(m,p,activate,timedOut){
     if(t.faceDown){t.faceDown=false;t.pos='def';
       flipped='الوحش المقلوب اتقلب: ★'+tc.level+' DEF/'+tc.def+'. ';}
     if(t.pos==='atk'){const tVal=tc.atk+(t.boost||0);
-      if(atkVal>tVal){foe.mon[ti]=null;foe.lp-=atkVal-tVal;action.damage=atkVal-tVal;action.damageTo=1-idx;action.destroyed='target';
+      if(atkVal>tVal){foe.grave.push(foe.mon[ti].id);foe.mon[ti]=null;foe.lp-=atkVal-tVal;action.damage=atkVal-tVal;action.damageTo=1-idx;action.destroyed='target';
         msg=flipped+'وحش '+foe.username+' اتدمر! ضرر '+(atkVal-tVal);}
-      else if(atkVal<tVal){self.mon[ai]=null;self.lp-=tVal-atkVal;action.damage=tVal-atkVal;action.damageTo=idx;action.destroyed='attacker';
+      else if(atkVal<tVal){self.grave.push(self.mon[ai].id);self.mon[ai]=null;self.lp-=tVal-atkVal;action.damage=tVal-atkVal;action.damageTo=idx;action.destroyed='attacker';
         msg=flipped+'وحش '+self.username+' اتدمر! ضرر '+(tVal-atkVal);}
-      else{foe.mon[ti]=null;self.mon[ai]=null;action.destroyed='both';
+      else{foe.grave.push(foe.mon[ti].id);self.grave.push(self.mon[ai].id);foe.mon[ti]=null;self.mon[ai]=null;action.destroyed='both';
         msg=flipped+'الوحشين قوتهم متعادلة واتدمروا مع بعض!';}
     }else{
-      if(atkVal>tc.def){foe.mon[ti]=null;action.destroyed='target';
+      if(atkVal>tc.def){foe.grave.push(foe.mon[ti].id);foe.mon[ti]=null;action.destroyed='target';
         msg=flipped+self.username+' كسر دفاع وحش '+foe.username+' ودمره من غير ضرر نقاط!';}
       else if(atkVal<tc.def){self.lp-=tc.def-atkVal;action.damage=tc.def-atkVal;action.damageTo=idx;
         msg=flipped+'دفاع وحش '+foe.username+' أقوى! ضرر '+(tc.def-atkVal);}
@@ -280,7 +303,7 @@ function applyAction(m,idx,a){
   if(a.type==='discard'){
     if(m.phase!=='EP')return 'الرمي في نهاية الدور بس.';
     const h=handCard();if(!h)return 'كارت مش موجود في إيدك.';
-    self.hand.splice(h.i,1);
+    self.grave.push(self.hand.splice(h.i,1)[0]);
     bump(m,self.username+' رمى كارت، إيده بقت '+self.hand.length,{type:'discard',by:idx});
     return null;
   }
@@ -296,7 +319,7 @@ function applyAction(m,idx,a){
     const faceDown=a.faceDown===true,pos=faceDown?'def':(a.pos==='def'?'def':'atk');
     if(freeSlot(self.mon)<0&&!tributes.length)return 'مربعات الوحوش مليانة.';
     self.summoned=true;
-    tributes.forEach(i=>{self.mon[i]=null;});
+    tributes.forEach(i=>{self.grave.push(self.mon[i].id);self.mon[i]=null;});
     self.hand.splice(h.i,1);
     const slot=freeSlot(self.mon);
     self.mon[slot]={id:h.id,pos,faceDown,attacked:false,boost:0,
@@ -322,10 +345,10 @@ function applyAction(m,idx,a){
       if(!s||!s.faceDown||cardOf(s.id).kind!=='s')return 'مفيش سحر مقلوب هنا.';
       if(s.setTurn>=m.turnCount)return 'مينفعش تفعّل السحر في نفس الدور اللي حطيته فيه مقلوب.';
       cardId=s.id;const block=spellBlock(m,idx,cardOf(cardId));if(block)return block;
-      self.st[Number(a.fromField)]=null;
+      self.st[Number(a.fromField)]=null;self.grave.push(cardId);
     }else{const h=handCard();if(!h||h.c.kind!=='s')return 'اختار سحر من إيدك.';
       const block=spellBlock(m,idx,h.c);if(block)return block;
-      cardId=h.id;self.hand.splice(h.i,1);}
+      cardId=h.id;self.grave.push(self.hand.splice(h.i,1)[0]);}
     const msg=resolveSpell(m,idx,cardId);
     bump(m,msg,{type:'spell',by:idx,cardId});
     checkEnd(m);return null;

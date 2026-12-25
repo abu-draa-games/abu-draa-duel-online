@@ -8,6 +8,8 @@
   var heartbeatTimer = null;
   var lobbyTimer = null;
   var pendingChallengeId = null;
+  var specialDeck = null;      // Mohamed's private ready decks (server-sent, exclusive only)
+  var specialDecks = [];
   var handledChallenges = {};
 
   function api(path, options) {
@@ -25,74 +27,61 @@
   // ------------------------------------------------ exclusive cards -------
   // Original cards, only ever added to the deck builder when the server says
   // this account is exclusive (/api/me -> exclusive:true).
-  function art(name, sub, c1, c2, symbol) {
-    var svg =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="420" height="610" viewBox="0 0 420 610">' +
-      '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient></defs>' +
-      '<rect width="420" height="610" fill="url(#g)"/>' +
-      '<rect x="14" y="14" width="392" height="582" fill="none" stroke="#ffd66e" stroke-width="6"/>' +
-      '<rect x="30" y="30" width="360" height="550" fill="none" stroke="#fff3c4" stroke-width="2"/>' +
-      symbol +
-      '<text x="210" y="478" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="900" fill="#ffe9a8">' + name + '</text>' +
-      '<text x="210" y="522" text-anchor="middle" font-family="sans-serif" font-size="21" font-weight="700" fill="#ffffff">' + sub + '</text>' +
-      '<text x="210" y="562" text-anchor="middle" font-family="sans-serif" font-size="17" fill="#ffd66e">حصري — عزبة أبو دراع</text>' +
-      '</svg>';
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  }
-  var SUN = '<circle cx="210" cy="190" r="78" fill="#ffd66e"/><circle cx="210" cy="190" r="98" fill="none" stroke="#ffd66e" stroke-width="5" stroke-dasharray="14 12"/>' +
-    '<polygon points="60,410 210,250 360,410" fill="rgba(0,0,0,.38)"/><polygon points="140,410 210,320 280,410" fill="rgba(0,0,0,.45)"/>';
-  var EYE = '<path d="M70 210 Q210 90 350 210 Q210 330 70 210Z" fill="none" stroke="#ffd66e" stroke-width="9"/>' +
-    '<circle cx="210" cy="210" r="46" fill="#ffd66e"/><path d="M210 256 L210 360 M150 300 Q210 350 270 300" stroke="#ffd66e" stroke-width="9" fill="none"/>' +
-    '<polygon points="60,420 210,300 360,420" fill="rgba(0,0,0,.38)"/>';
-  var MOON = '<path d="M268 92 A118 118 0 1 0 268 330 A92 92 0 1 1 268 92Z" fill="#ffe9a8"/>' +
-    '<polygon points="60,420 210,270 360,420" fill="rgba(0,0,0,.38)"/><circle cx="320" cy="120" r="9" fill="#fff"/><circle cx="110" cy="110" r="7" fill="#fff"/>';
-  function partSymbol(label) {
-    return '<rect x="110" y="110" width="200" height="270" rx="90" fill="rgba(0,0,0,.35)" stroke="#ffd66e" stroke-width="6"/>' +
-      '<circle cx="210" cy="215" r="58" fill="none" stroke="#ffd66e" stroke-width="8"/>' +
-      '<text x="210" y="330" text-anchor="middle" font-family="sans-serif" font-size="34" font-weight="900" fill="#ffe9a8">' + label + '</text>';
-  }
+  // Real detailed card art, served by the server ONLY to the exclusive
+  // account (auth route, not a public asset).
+  function exImg(id) { return '/api/exclusive/cards/' + id + '.webp'; }
   var EXCLUSIVE = {
     g001: { name: 'سخم-رع تنين شمس النيل', level: 10, atk: 4000, def: 4000, tributes: 3,
       fxText: 'إله مصري حصري: ينزل بـ 3 تضحيات. هجومه ودفاعه 4000.',
-      img: art('سخم-رع', 'تنين شمس النيل ★10', '#7a1d00', '#1a0500', SUN) },
+      img: '' },
     g002: { name: 'أنوبيس-كا حارس بوابة الموتى', level: 10, atk: 3800, def: 3800, tributes: 3,
       fxText: 'إله مصري حصري: ينزل بـ 3 تضحيات. حارس بوابة الموتى لا يرحم.',
-      img: art('أنوبيس-كا', 'حارس بوابة الموتى ★10', '#14213d', '#05070f', EYE) },
+      img: '' },
     g003: { name: 'إيزيس-نوت ملكة سماء الهرم', level: 10, atk: 3700, def: 3900, tributes: 3,
       fxText: 'إلهة مصرية حصرية: تنزل بـ 3 تضحيات. ملكة سماء الهرم.',
-      img: art('إيزيس-نوت', 'ملكة سماء الهرم ★10', '#2b1055', '#0b0518', MOON) },
+      img: '' },
     x001: { name: 'المختوم الأبدي: الرأس', level: 1, atk: 1000, def: 1000, tributes: 0, sealed: true,
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
-      img: art('المختوم الأبدي', 'الرأس ★1', '#3d2b00', '#120c00', partSymbol('الرأس')) },
+      img: '' },
     x002: { name: 'المختوم الأبدي: الذراع اليمنى', level: 1, atk: 200, def: 300, tributes: 0, sealed: true,
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
-      img: art('المختوم الأبدي', 'الذراع اليمنى ★1', '#3d2b00', '#120c00', partSymbol('ذراع يمنى')) },
+      img: '' },
     x003: { name: 'المختوم الأبدي: الذراع اليسرى', level: 1, atk: 200, def: 300, tributes: 0, sealed: true,
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
-      img: art('المختوم الأبدي', 'الذراع اليسرى ★1', '#3d2b00', '#120c00', partSymbol('ذراع يسرى')) },
+      img: '' },
     x004: { name: 'المختوم الأبدي: الساق اليمنى', level: 1, atk: 200, def: 300, tributes: 0, sealed: true,
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
-      img: art('المختوم الأبدي', 'الساق اليمنى ★1', '#3d2b00', '#120c00', partSymbol('ساق يمنى')) },
+      img: '' },
     x005: { name: 'المختوم الأبدي: الساق اليسرى', level: 1, atk: 200, def: 300, tributes: 0, sealed: true,
       fxText: 'جزء من المختوم الأبدي: اجمع الأجزاء الخمسة في إيدك وتكسب المبارزة فورًا.',
-      img: art('المختوم الأبدي', 'الساق اليسرى ★1', '#3d2b00', '#120c00', partSymbol('ساق يسرى')) }
+      img: '' },
+    e001: { name: 'البحث عن المختوم', kind: 's', fx: 5,
+      fxText: 'سحر حصري: هات جزء ناقص من المختوم الأبدي من مجموعتك لإيدك.',
+      img: 'assets/cards/s002.webp' },
+    e002: { name: 'عين المختوم', kind: 's', fx: 6,
+      fxText: 'سحر حصري: اسحب كارتين من مجموعتك.',
+      img: 'assets/cards/s007.webp' },
+    e003: { name: 'إحياء المختوم', kind: 's', fx: 7,
+      fxText: 'سحر حصري: رجّع جزء ناقص من المختوم الأبدي من المقبرة لإيدك، ولو مش هناك هاته من مجموعتك.',
+      img: 'assets/cards/s012.webp' }
   };
+  Object.keys(EXCLUSIVE).forEach(function (id) { if (id[0] !== 'e') EXCLUSIVE[id].img = exImg(id); });
   var EXCLUSIVE_IDS = Object.keys(EXCLUSIVE);
   var SEALED_IDS = ['x001', 'x002', 'x003', 'x004', 'x005'];
 
   var _cardOf = cardOf;
   cardOf = function (id) {
     var ex = EXCLUSIVE[id];
-    if (ex) return { id: id, kind: 'm', n: 0, img: ex.img, atk: ex.atk, def: ex.def,
-      level: ex.level, tributes: ex.tributes, label: ex.name, exclusive: true, sealed: !!ex.sealed };
+    if (ex) return { id: id, kind: ex.kind || 'm', n: 0, img: ex.img, atk: ex.atk, def: ex.def,
+      fx: ex.fx, level: ex.level, tributes: ex.tributes, label: ex.name, exclusive: true, sealed: !!ex.sealed };
     return _cardOf(id);
   };
   var _cardInfo = cardInfo;
   cardInfo = function (c) {
     if (c && EXCLUSIVE[c.id]) {
       var ex = EXCLUSIVE[c.id];
-      return ex.name + ' • وحش مستوى ★' + ex.level + ' • ATK/' + ex.atk + ' DEF/' + ex.def + ' • ' + ex.fxText;
+      return ex.kind === 's' ? ex.name + ' • بطاقة سحر حصرية • ' + ex.fxText
+        : ex.name + ' • وحش مستوى ★' + ex.level + ' • ATK/' + ex.atk + ' DEF/' + ex.def + ' • ' + ex.fxText;
     }
     return _cardInfo(c);
   };
@@ -125,12 +114,50 @@
     return _checkEnd();
   };
 
+  // Exclusive spell effects in AI mode (online: server duel.js does this).
+  function sealedInHand(side) {
+    return SEALED_IDS.filter(function (id) {
+      return side.hand.some(function (c) { return c.id === id; }); });
+  }
+  function takeSealedLocal(side) {
+    var have = sealedInHand(side);
+    for (var i = 0; i < SEALED_IDS.length; i++) {
+      var id = SEALED_IDS[i];
+      if (have.indexOf(id) >= 0) continue;
+      var at = side.deck.indexOf(id);
+      if (at >= 0) { side.deck.splice(at, 1); side.hand.push(cardOf(id)); return id; }
+    }
+    return null;
+  }
+  var _resolveSpell = resolveSpell;
+  resolveSpell = function (c, self, foe, mine) {
+    if (c.fx !== 5 && c.fx !== 6 && c.fx !== 7) return _resolveSpell(c, self, foe, mine);
+    showPreview(c); revealCardFx(c, 'سحر اتفعّل!');
+    if (mine) yugiSay('spell');
+    var who = mine ? 'إنت' : G.oppName;
+    if (c.fx === 6) { draw(self, 2); say(who + ' فعّل عين المختوم: سحب كارتين!'); }
+    else {
+      var got = takeSealedLocal(self);
+      if (got) say(who + ' فعّل ' + c.label + ': جاب جزء من المختوم الأبدي لإيده!');
+      else { draw(self, 1); say(who + ' فعّل ' + c.label + ': مفيش جزء ناقص في المجموعة، سحب كارت بدل كده'); }
+      if (mine) { var ids = G.me.hand.map(function (x) { return x.id; });
+        if (SEALED_IDS.every(function (id) { return ids.indexOf(id) >= 0; })) { G.sealedWin = true; checkEnd(); } }
+    }
+    render();
+  };
+  var _spellBlockReason = spellBlockReason;
+  spellBlockReason = function (c, self, foe) {
+    if (c.fx === 6 && !self.deck.length) return 'مجموعتك خلصت، مفيش كارت تسحبه';
+    if (c.fx === 5 || c.fx === 7) return null;
+    return _spellBlockReason(c, self, foe);
+  };
+
   // Deck builder: exclusive cards appear only for the exclusive account.
   var _renderGrid = renderGrid;
   renderGrid = function () {
     _renderGrid();
-    if (!account || !account.exclusive || buildTab !== 'm') return;
-    EXCLUSIVE_IDS.forEach(function (id) {
+    if (!account || !account.exclusive) return;
+    EXCLUSIVE_IDS.filter(function (id) { return (EXCLUSIVE[id].kind || 'm') === buildTab; }).forEach(function (id) {
       var c = cardOf(id);
       var b = document.createElement('button');
       b.type = 'button';
@@ -147,10 +174,33 @@
       }
       var cap = document.createElement('span');
       cap.className = 'cap';
-      cap.textContent = '★' + c.level + ' ' + c.atk + '/' + c.def + ' حصري';
+      cap.textContent = c.kind === 's' ? EXCLUSIVE[id].name + ' حصري' : '★' + c.level + ' ' + c.atk + '/' + c.def + ' حصري';
       b.appendChild(cap);
       b.addEventListener('click', function () { buildPick = id; markSelected(); refreshBuilderBar(); });
       buildGrid.appendChild(b);
+    });
+  };
+  // Private ready deck button: only in Mohamed's account, gold styled.
+  var _renderReadyRow = renderReadyRow;
+  renderReadyRow = function () {
+    _renderReadyRow();
+    if (!account || !account.exclusive || !specialDecks.length) return;
+    var row = document.getElementById('readyRow');
+    specialDecks.slice().reverse().forEach(function (sd) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ready' + (myDeckName === sd.name ? ' selected' : '');
+      b.style.background = 'linear-gradient(180deg,#3a2400,#171000)';
+      b.style.color = '#ffd66e';
+      b.style.border = '1px solid #ffd66e';
+      b.textContent = '⭐ ' + sd.name;
+      b.addEventListener('click', function () {
+        myDeckIds = sd.deck.slice();
+        myDeckName = sd.name;
+        draftFrom(myDeckIds); pickInTab(); refreshDeckLine(); renderReadyRow(); renderGrid(); refreshBuilderBar();
+        saveDeckToServer();
+      });
+      row.insertBefore(b, row.firstChild);
     });
   };
   var _refreshBuilderBar = refreshBuilderBar;
@@ -159,21 +209,23 @@
     var m = 0, s = 0, t = 0, lowM = 0;
     Object.keys(draft).forEach(function (id) {
       var k = id.charAt(0);
-      if (k === 'm' || EXCLUSIVE[id]) { m += draft[id]; if (cardOf(id).tributes === 0) lowM += draft[id]; }
+      if (EXCLUSIVE[id] && EXCLUSIVE[id].kind === 's') s += draft[id];
+      else if (k === 'm' || EXCLUSIVE[id]) { m += draft[id]; if (cardOf(id).tributes === 0) lowM += draft[id]; }
       else if (k === 's') s += draft[id];
       else t += draft[id];
     });
     buildCount.textContent = 'مجموعتك ' + draftTotal + '/40 • وحوش ' + m + ' (★4: ' + lowM + ') • سحر ' + s + ' • فخاخ ' + t +
       (lowM < 8 ? ' • ⚠ وحوش ★4 قليلة' : '');
     if (buildPick && EXCLUSIVE[buildPick]) {
+      var capMax = buildPick[0] === 'e' ? 3 : 1;
       buildPreviewInfo.textContent = cardInfo(cardOf(buildPick)) +
-        ' • عندك منها ' + (draft[buildPick] || 0) + ' (نسخة واحدة بس)';
-      buildAdd.disabled = draftTotal >= 40 || (draft[buildPick] || 0) >= 1;
+        ' • عندك منها ' + (draft[buildPick] || 0) + ' (حد أقصى ' + capMax + ')';
+      buildAdd.disabled = draftTotal >= 40 || (draft[buildPick] || 0) >= capMax;
     }
   };
   // Block a second copy of an exclusive card (original handler allows 3).
   document.addEventListener('click', function (e) {
-    if (e.target && e.target.id === 'buildAdd' && buildPick && EXCLUSIVE[buildPick] && (draft[buildPick] || 0) >= 1) {
+    if (e.target && e.target.id === 'buildAdd' && buildPick && EXCLUSIVE[buildPick] && buildPick[0] !== 'e' && (draft[buildPick] || 0) >= 1) {
       e.stopPropagation(); e.preventDefault();
     }
     // Picking a ready deck also saves it to the account.
@@ -197,6 +249,9 @@
   // ---------------------------------------------------------- account -----
   function applyAccount(user) {
     account = user;
+    specialDecks = (user.exclusive && user.specialDecks) ? user.specialDecks
+      : (user.exclusive && user.specialDeck) ? [user.specialDeck] : [];
+    specialDeck = specialDecks[0] || null;
     if (user.deck && user.deck.length === 40) {
       var deck = user.deck.filter(function (id) { return user.exclusive || !EXCLUSIVE[id]; });
       if (deck.length === 40) {
@@ -241,6 +296,7 @@
     if (typeof leaveMatch === 'function' && matchActive) leaveMatch(true);
     if (account) api('/api/logout', { method: 'POST', body: '{}' }).catch(function () {});
     account = null;
+    specialDeck = null; specialDecks = [];
     stopHeartbeat();
     stripExclusiveDeck();
     _doLogout();
@@ -493,14 +549,14 @@
       var a = st.lastAction, mine = a.by === st.you;
       if (a.type === 'summon' && !a.faceDown && a.cardId) {
         showPreview(cardOf(a.cardId));
-        summonFx(mine ? 'me' : 'opp', a.slot, eventKey + ':summon');
+        summonFx(mine ? 'me' : 'opp', a.slot, eventKey + ':summon', cardOf(a.cardId));
         if (mine) yugiSay(cardOf(a.cardId).atk >= 2500 ? 'bigSummon' : 'summon', true);
         else if (cardOf(a.cardId).atk >= 2700) yugiSay('foeStrong');
       } else if (a.type === 'summon' && a.faceDown && mine) yugiSay('setCard');
       else if (a.type === 'spell' && a.cardId) {
         revealCardFx(cardOf(a.cardId), mine ? 'سحرك اتفعّل!' : 'سحر الخصم اتفعّل!', eventKey + ':spell');
         if (mine) yugiSay('spell');
-      } else if (a.type === 'flip' && a.cardId) showPreview(cardOf(a.cardId));
+      } else if (a.type === 'flip' && a.cardId) { showPreview(cardOf(a.cardId)); summonFx(mine ? 'me' : 'opp', a.slot, eventKey + ':flip', cardOf(a.cardId)); }
       else if (a.type === 'attack' && a.trapId)
         revealCardFx(cardOf(a.trapId), mine ? 'فخ الخصم اتفعّل!' : 'فخك اتفعّل!', eventKey + ':trap');
       if (a.type === 'turn' && st.myTurn && !st.over)

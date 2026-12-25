@@ -517,6 +517,70 @@
     background:linear-gradient(to top,rgba(255,214,110,.95),rgba(140,230,255,.55) 55%,transparent);
     filter:blur(2px);animation:summonBeam .85s ease both}
   @keyframes summonBeam{0%{opacity:0;scale:.4 0;transform-origin:50% 100%}35%{opacity:1;scale:1 1}100%{opacity:0;scale:1.25 1}}
+
+  /* إفيكت الاستدعاء: بوابة نور بتفتح والوحش بيطلع منها هولوجرام */
+  .fx-summon{position:absolute;pointer-events:none;transform:translate(-50%,-50%);z-index:4}
+  .fx-summon .portal{position:absolute;left:50%;top:50%;width:170%;aspect-ratio:1;border-radius:50%;
+    transform:translate(-50%,-50%);
+    background:conic-gradient(from 0deg,transparent 0 12%,rgba(140,230,255,.95) 18%,transparent 26% 38%,rgba(255,214,110,.95) 46%,transparent 54% 68%,rgba(190,120,255,.9) 76%,transparent 84%);
+    -webkit-mask:radial-gradient(circle,transparent 52%,#000 60%,#000 78%,transparent 86%);
+    mask:radial-gradient(circle,transparent 52%,#000 60%,#000 78%,transparent 86%);
+    filter:drop-shadow(0 0 14px rgba(140,230,255,.95)) drop-shadow(0 0 26px rgba(255,190,60,.75));
+    animation:portalOpen 1.55s ease-out both}
+  .fx-summon .portal2{width:128%;animation-direction:reverse;opacity:.85}
+  .fx-summon .core{position:absolute;left:50%;top:50%;width:150%;aspect-ratio:1;border-radius:50%;
+    transform:translate(-50%,-50%);
+    background:radial-gradient(circle,#fff 0,rgba(255,236,170,.98) 18%,rgba(255,190,60,.85) 38%,rgba(140,230,255,.45) 58%,transparent 72%);
+    animation:summonCore 1.55s ease-out both}
+  .fx-summon .beam2{position:absolute;left:50%;bottom:8%;width:96%;height:340%;border-radius:50% 50% 0 0;
+    transform:translateX(-50%);transform-origin:50% 100%;
+    background:linear-gradient(to top,rgba(255,236,170,.98),rgba(140,230,255,.65) 52%,transparent);
+    filter:blur(2px);animation:summonBeam2 1.55s ease-out both}
+  .fx-summon .ground-ring{position:absolute;left:50%;bottom:-16%;width:210%;aspect-ratio:3.1;border-radius:50%;
+    border:.8cqw solid rgba(255,214,110,.98);transform:translateX(-50%);
+    box-shadow:0 0 24px rgba(255,190,60,.95),inset 0 0 20px rgba(255,190,60,.8);
+    animation:groundRing 1.55s ease-out both}
+  .fx-summon .ground-ring.r2{animation-delay:.28s;border-color:rgba(140,230,255,.95);
+    box-shadow:0 0 24px rgba(140,230,255,.95),inset 0 0 20px rgba(140,230,255,.8)}
+  .fx-summon .holo-rise{position:absolute;left:50%;bottom:34%;width:230%;aspect-ratio:1.07;object-fit:cover;
+    transform:translateX(-50%);mix-blend-mode:screen;opacity:0;
+    -webkit-mask-image:radial-gradient(ellipse 72% 72% at 50% 50%,#000 52%,transparent 98%);
+    mask-image:radial-gradient(ellipse 72% 72% at 50% 50%,#000 52%,transparent 98%);
+    filter:brightness(1.45) saturate(1.4) drop-shadow(0 0 16px rgba(140,230,255,1)) drop-shadow(0 0 34px rgba(255,214,110,.8));
+    animation:summonHolo 1.55s ease-out both}
+  .fx-summon .spark{position:absolute;left:50%;top:50%;width:1.7cqw;height:1.7cqw;border-radius:50%;
+    background:#ffe9a8;box-shadow:0 0 12px rgba(255,190,60,1)}
+  .fx-summon .summon-label{position:absolute;left:50%;top:-118%;transform:translateX(-50%);white-space:nowrap;
+    padding:.8cqw 4cqw;border-radius:999px;direction:rtl;font-size:4.4cqw;font-weight:900;color:#2a1600;
+    background:linear-gradient(180deg,#fff3c4,#f5b921);box-shadow:0 0 26px rgba(255,190,60,.95);
+    animation:summonLabel 1.55s ease-out both}
+  .fx-summon.tier2 .portal,.fx-summon.tier2 .core,.fx-summon.tier2 .beam2,
+  .fx-summon.tier2 .ground-ring,.fx-summon.tier2 .holo-rise,.fx-summon.tier2 .summon-label{animation-duration:2.15s}
+  .fx-summon.tier3 .portal,.fx-summon.tier3 .core,.fx-summon.tier3 .beam2,
+  .fx-summon.tier3 .ground-ring,.fx-summon.tier3 .holo-rise,.fx-summon.tier3 .summon-label{animation-duration:2.8s}
+  .fx-summon.tier3 .portal{width:230%}
+  .fx-summon.tier3 .holo-rise{width:320%}
+  .fx-summon.tier3 .summon-label{font-size:5.6cqw;color:#fff3c4;
+    background:linear-gradient(180deg,#7a3cff,#2b0a5e);outline:.5cqw solid #ffd66e}
+  @keyframes portalOpen{0%{opacity:0;transform:translate(-50%,-50%) scale(.15) rotate(0deg)}
+    30%{opacity:1}72%{opacity:1;transform:translate(-50%,-50%) scale(1.12) rotate(210deg)}
+    100%{opacity:0;transform:translate(-50%,-50%) scale(1.35) rotate(300deg)}}
+  @keyframes summonCore{0%{opacity:0;transform:translate(-50%,-50%) scale(.1)}
+    24%{opacity:1;transform:translate(-50%,-50%) scale(1.05)}
+    55%{opacity:.75}100%{opacity:0;transform:translate(-50%,-50%) scale(1.7)}}
+  @keyframes summonBeam2{0%{opacity:0;transform:translateX(-50%) scale(.35,0)}
+    28%{opacity:1;transform:translateX(-50%) scale(1,1)}
+    72%{opacity:.9}100%{opacity:0;transform:translateX(-50%) scale(1.3,1)}}
+  @keyframes groundRing{0%{opacity:0;transform:translateX(-50%) scale(.25)}
+    32%{opacity:1}100%{opacity:0;transform:translateX(-50%) scale(1.45)}}
+  @keyframes summonHolo{0%{opacity:0;transform:translateX(-50%) translateY(52%) scale(.45);filter:brightness(3) blur(3px)}
+    34%{opacity:.96;transform:translateX(-50%) translateY(0) scale(1.04)}
+    72%{opacity:.96;transform:translateX(-50%) translateY(-5%) scale(1)}
+    100%{opacity:0;transform:translateX(-50%) translateY(-12%) scale(1.02)}}
+  @keyframes summonLabel{0%{opacity:0;transform:translateX(-50%) translateY(30%) scale(.6)}
+    26%{opacity:1;transform:translateX(-50%) scale(1.08)}
+    74%{opacity:1}100%{opacity:0;transform:translateX(-50%) translateY(-24%) scale(1)}}
+  @media (prefers-reduced-motion:reduce){.fx-summon *{animation:none!important}}
   .duel-stage.shake{animation:shake .45s ease}
   @keyframes shake{0%,100%{transform:none}20%{transform:translate(-1.2cqw,.6cqw)}45%{transform:translate(1.2cqw,-.6cqw)}70%{transform:translate(-.8cqw,-.4cqw)}}
   @media (prefers-reduced-motion:reduce){.duel-stage.shake,.fx-slash,.fx-impact,.fx-dmg,.fx-burst,.fx-ring,.fx-reveal,.fx-summon-beam,.lp-box.flash{animation:none}}
@@ -1462,20 +1526,68 @@
       setTimeout(function () { wrap.remove(); }, 1750);
     } catch (e) {}
   }
-  function summonFx(sideKey, idx, eventKey) {
+  // إفيكت الاستدعاء الدرامي: بوابة نور دوّارة + شعاع + انفجار نور +
+  // هولوجرام الوحش بيطلع من البوابة + شرر. بيكبر مع قوة الوحش:
+  // عادي / قوي (ATK 2700+ أو ★7+) / إلهي (الآلهة ★10) مع اهتزاز الشاشة.
+  // مرة واحدة بس لكل استدعاء (eventKey في الأونلاين، ونداء واحد في الـAI).
+  function summonTier(c) {
+    if (!c) return 1;
+    if (/^g00[123]$/.test(c.id || "") || c.level >= 10 || c.atk >= 3700) return 3;
+    if (c.atk >= 2700 || c.level >= 7) return 2;
+    if (c.atk >= 2000) return 1;
+    return 0;
+  }
+  function summonFx(sideKey, idx, eventKey, card) {
     try {
-      if (!fxEventOnce(eventKey)) return;
+      if (!fxEventOnce(eventKey)) return; // نفس الاستدعاء ميتلعبش مرتين
       var el = fieldEl(sideKey, idx);
       if (!el) return;
+      var c = card || null;
+      if (!c && typeof G !== "undefined" && G) {
+        var slot = (sideKey === "me" ? G.me : G.opp).mon[idx];
+        if (slot && !slot.faceDown) c = slot.card;
+      }
+      var tier = summonTier(c);
       var r = centerOf(el);
-      var beam = document.createElement("div");
-      beam.className = "fx-summon-beam";
-      beam.style.left = (r.left - r.w * 0.25) + "px";
-      beam.style.top = (r.top - r.h * 1.5) + "px";
-      beam.style.width = (r.w * 1.5) + "px";
-      beam.style.height = (r.h * 2.4) + "px";
-      fxLayer.appendChild(beam);
-      setTimeout(function () { beam.remove(); }, 1550);
+      var wrap = document.createElement("div");
+      wrap.className = "fx-summon tier" + tier;
+      wrap.setAttribute("data-summon-tier", tier);
+      wrap.style.left = r.x + "px"; wrap.style.top = r.y + "px";
+      wrap.style.width = r.w + "px"; wrap.style.height = r.h + "px";
+      ["beam2", "core", "portal", "portal portal2", "ground-ring", "ground-ring r2"].forEach(function (cls) {
+        var d = document.createElement("div"); d.className = cls; wrap.appendChild(d);
+      });
+      if (c && c.img) {
+        var holo = document.createElement("img");
+        holo.className = "holo-rise"; holo.src = c.img; holo.alt = "";
+        wrap.appendChild(holo);
+      }
+      if (tier >= 2) {
+        var lab = document.createElement("div");
+        lab.className = "summon-label";
+        lab.textContent = tier >= 3 ? "⚡ وحش إلهي! ⚡" : "استدعاء وحش قوي!";
+        wrap.appendChild(lab);
+      }
+      var sparks = 10 + tier * 8;
+      for (var pi = 0; pi < sparks; pi++) {
+        var part = document.createElement("div");
+        part.className = "spark";
+        if (pi % 3 === 0) part.style.background = "#fff";
+        else if (pi % 3 === 1) part.style.background = "#8ce6ff";
+        wrap.appendChild(part);
+        var ang = (pi / sparks) * Math.PI * 2 + Math.random() * .5;
+        var dist = r.w * (1.1 + Math.random() * (1 + tier * .7));
+        if (part.animate) part.animate([
+          { transform: "translate(-50%,-50%) scale(1.2)", opacity: 1, offset: 0 },
+          { transform: "translate(" + (Math.cos(ang) * dist) + "px," + (Math.sin(ang) * dist - r.h * .7) + "px) scale(.15)", opacity: 0, offset: 1 }
+        ], { duration: 1100 + tier * 350 + Math.random() * 350, easing: "ease-out", delay: 140 });
+      }
+      fxLayer.appendChild(wrap);
+      if (tier >= 3) { // الآلهة بتهز الملعب وهي نازلة
+        stage.classList.remove("shake"); void stage.offsetWidth; stage.classList.add("shake");
+        setTimeout(function () { stage.classList.remove("shake"); }, 900);
+      }
+      setTimeout(function () { wrap.remove(); }, tier >= 3 ? 2900 : tier >= 2 ? 2250 : 1650);
     } catch (e) {}
   }
   var G = null; // حالة اللعبة
@@ -1831,7 +1943,7 @@
     if (!faceDown) { if (sideKey === "me") yugiSay(c.atk >= 2500 ? "bigSummon" : "summon", true); else if (c.atk >= 2700) yugiSay("foeStrong"); }
     else if (sideKey === "me") yugiSay("setCard");
     render();
-    if (!faceDown) summonFx(sideKey, idx);
+    if (!faceDown) summonFx(sideKey, idx, null, c);
     setTimeout(function () {
       var side = sideKey === "me" ? G.me : G.opp;
       if (G && side.mon[idx]) { side.mon[idx].justSummoned = false; render(); }
@@ -1933,7 +2045,7 @@
         var mc = self.hand.splice(best, 1)[0];
         var idx = placeMonster(self, mc, "atk", false);
         say(who + " فعّل سحر الاستدعاء الخاص: وحش ★" + mc.level + " ATK/" + mc.atk + " نزل من غير تضحية! (الاستدعاء الخاص مبيتحسبش من الاستدعاء العادي)");
-        setTimeout(function () { if (G && !G.over) { render(); summonFx(mine ? "me" : "opp", idx); if (mine) yugiSay("bigSummon", true); else if (mc.atk >= 2700) yugiSay("foeStrong"); } }, 60);
+        setTimeout(function () { if (G && !G.over) { render(); summonFx(mine ? "me" : "opp", idx, null, mc); if (mine) yugiSay("bigSummon", true); else if (mc.atk >= 2700) yugiSay("foeStrong"); } }, 60);
         setTimeout(function () { if (G && self.mon[idx]) { self.mon[idx].justSummoned = false; render(); } }, 1750);
       } else say(who + " فعّل سحر الاستدعاء الخاص بس مفيش وحش ينزل");
     }
@@ -2349,7 +2461,7 @@
         if (!setDown) showPreview(pick.c);
         say(G.oppName + (tributeIdxs.length ? " ضحى بـ" + tributeIdxs.length + " ونزّل" : " استدعى") +
           " وحش ★" + pick.c.level + (setDown ? " مقلوب في وضع الدفاع" : " ATK/" + pick.c.atk) + "!");
-        setTimeout(function () { if (G && !G.over) { render(); if (!setDown) { summonFx("opp", idx2); if (pick.c.atk >= 2700) yugiSay("foeStrong"); } } }, 60);
+        setTimeout(function () { if (G && !G.over) { render(); if (!setDown) { summonFx("opp", idx2, null, pick.c); if (pick.c.atk >= 2700) yugiSay("foeStrong"); } } }, 60);
         setTimeout(function () { if (G && G.opp.mon[idx2]) { G.opp.mon[idx2].justSummoned = false; render(); } }, 1750);
       }
     }
