@@ -115,3 +115,13 @@ Logout/guest/account-switch on the same device no longer inherit Mohamed's priva
 ## v1.4.2 — Exodia deck auto-update
 
 A saved private deck (old slow «مجموعة إكسوديا 🧩» included) auto-updates to the current fast version on login/`/api/me`, on save, when selected in the builder, and before AI/online duels (server also replaces an old Exodia deck sent with a challenge). The builder button reads «مجموعة إكسوديا 🧩 ⚡ سريعة» and a message tells Mohamed to activate search/draw spells from hand in M1/M2, not set them. Discard mode protects sealed parts/engine spells. Regression: `node test-exodia-actual.js` (full synced duels: median assembly turn 2, 66% by turn 3; saved old deck migrates to e004×3).
+
+## v1.5.0 — Sealed One completion cinematic
+
+أول ما محمد يجمع أجزاء المختوم الأبدي الخمسة: سينمائية كاملة الشاشة ~7.2 ثانية
+(مرة واحدة بس، من غير صوت، أونلاين وضد AI): الأجزاء الخمسة تطير وتتجمع،
+الوحش المكتمل يطلع عملاق، السلاسل تهتز وتتكسر بشظايا وانفجار نور
+(«انكسر الختم!»)، وبعدين هجوم بقبضة نار والنار تملأ الشاشة — عند الخصم
+أكبر وفي وشه («نار المختوم الأبدي!») — وبعدها شاشة الفوز. السيرفر بيبعت
+حدث `sealedWin` للاتنين بمنظور كل واحد، وصورة الوحش المكتمل
+`private-assets/exclusive/xfull.webp` بتتقدم من الراوت المحمي بس.

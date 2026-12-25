@@ -57,7 +57,7 @@ function createMatch(fromUser,toUser,fromDeck,toDeck){
   [fromUser.id,toUser.id].forEach(uid=>{const old=matches.get(byUser.get(uid));
     if(old&&old.over){matches.delete(old.id);}});
   const m={id:nextMatchId++,players:[newSide(fromUser,fromDeck),newSide(toUser,toDeck)],
-    turn:0,phase:'DP',turnCount:1,over:false,winner:null,reason:null,
+    turn:0,phase:'DP',turnCount:1,over:false,winner:null,reason:null,sealedWinBy:null,
     version:1,message:'حان وقت المبارزة! دور '+fromUser.username,
     lastAction:{type:'start',by:0},createdAt:Date.now(),finishedAt:null,timers:[],pendingTrap:null,nextTrapId:1};
   matches.set(m.id,m);
@@ -83,16 +83,17 @@ function checkDisconnect(m){
     }
   }
 }
-function finish(m,winner,reason){
+function finish(m,winner,reason,sealed){
   if(m.over)return;
   if(m.pendingTrap){clearTimeout(m.pendingTrap.timer);m.pendingTrap=null;}
   m.over=true;m.winner=winner;m.reason=reason;m.finishedAt=Date.now();
+  if(sealed){m.sealedWinBy=winner;m.lastAction={type:'sealedWin',by:winner};}
   m.message=reason;m.version++;
   m.timers.forEach(clearTimeout);m.timers=[];
 }
 function checkSealed(m,idx){
   if(SEALED.every(id=>m.players[idx].hand.includes(id)))
-    finish(m,idx,m.players[idx].username+' جمع أجزاء المختوم الأبدي الخمسة وكسب المبارزة فورًا!');
+    finish(m,idx,m.players[idx].username+' جمع أجزاء المختوم الأبدي الخمسة وكسب المبارزة فورًا!',true);
 }
 function checkEnd(m){
   if(m.over)return true;
@@ -439,7 +440,9 @@ function stateFor(m,viewer){
     phase:m.phase,turnCount:m.turnCount,over:m.over,
     winner:m.winner==null?null:(m.winner===viewer?'me':'opp'),
     winnerName:m.winner==null?null:m.players[m.winner].username,
-    reason:m.reason,message:m.message,lastAction:m.lastAction,pendingTrap};
+    reason:m.reason,message:m.message,lastAction:m.lastAction,pendingTrap,
+    sealedWin:m.sealedWinBy==null?null:{by:m.sealedWinBy===viewer?'me':'opp',
+      name:m.players[m.sealedWinBy].username}};
 }
 module.exports={createMatch,matchForUser,applyAction,stateFor,touch,defaultDeck,
   pendingDecks,cardOf,TRAP_TIMEOUT_MS};

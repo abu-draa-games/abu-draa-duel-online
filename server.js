@@ -270,7 +270,7 @@ async function api(req, res, pathname) {
         decks: SPECIAL_DECKS.map((d) => ({ name: d.name, deck: d.deck.slice() })) });
     }
 
-    const artMatch = /^\/api\/exclusive\/cards\/([gx]00[1-5])\.webp$/.exec(pathname);
+    const artMatch = /^\/api\/exclusive\/cards\/(xfull|[gx]00[1-5])\.webp$/.exec(pathname);
     if ((method === 'GET' || method === 'HEAD') && artMatch) {
       const user = await currentUser(req);
       if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
@@ -284,7 +284,7 @@ async function api(req, res, pathname) {
           const revealed = m.players.some((pl) =>
             pl.mon.some((slot) => slot && slot.id === id && !slot.faceDown));
           const last = m.lastAction || {};
-          allowed = revealed || last.cardId === id || last.targetId === id;
+          allowed = revealed || last.cardId === id || last.targetId === id || m.sealedWinBy!=null;
         }
       }
       if (!allowed) return sendJson(res, 403, { error: 'الكارت ده حصري ومش متاح لحسابك.' });

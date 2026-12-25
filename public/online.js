@@ -93,6 +93,122 @@
     return _cardInfo(c);
   };
 
+  // ---- Sealed One completion cinematic (~7.2s, exactly once) ----
+  // Pieces fly in -> assembled titan rises huge -> chains shatter (boom)
+  // -> fire fist attack -> fire fills the screen (opponent: in the face)
+  // -> win overlay. No sound.
+  var SEALED_CINE_MS = 7200;
+  var sealedCinePlayed = {};   // key -> true, polling never replays it
+  var sealedCineEl = null;
+  function sealedCineCss() {
+    if (document.getElementById('sealedCineCss')) return;
+    var st = document.createElement('style'); st.id = 'sealedCineCss';
+    st.textContent =
+    '#sealedCine{position:fixed;inset:0;z-index:9999;background:#000;overflow:hidden;pointer-events:all;' +
+    'animation:scFadeIn .4s ease both,scFadeOut .7s ease 6.5s both;font-family:inherit}' +
+    '#sealedCine .sc-piece{position:absolute;width:24vw;max-width:130px;border-radius:8px;' +
+    'box-shadow:0 0 34px 8px rgba(255,180,40,.85);opacity:0}' +
+    '#sealedCine .sc-p0{left:38%;top:6%;animation:scFly0 1.3s ease .1s both}' +
+    '#sealedCine .sc-p1{left:4%;top:34%;animation:scFly1 1.3s ease .25s both}' +
+    '#sealedCine .sc-p2{right:4%;top:34%;animation:scFly2 1.3s ease .4s both}' +
+    '#sealedCine .sc-p3{left:16%;bottom:8%;animation:scFly3 1.3s ease .55s both}' +
+    '#sealedCine .sc-p4{right:16%;bottom:8%;animation:scFly4 1.3s ease .7s both}' +
+    '@keyframes scFly0{0%{opacity:0;transform:translateY(-60vh) scale(.6)}55%{opacity:1}100%{opacity:0;transform:translateY(16vh) scale(1.15)}}' +
+    '@keyframes scFly1{0%{opacity:0;transform:translateX(-50vw) rotate(-24deg)}55%{opacity:1}100%{opacity:0;transform:translate(30vw,-6vh) rotate(0) scale(1.15)}}' +
+    '@keyframes scFly2{0%{opacity:0;transform:translateX(50vw) rotate(24deg)}55%{opacity:1}100%{opacity:0;transform:translate(-30vw,-6vh) rotate(0) scale(1.15)}}' +
+    '@keyframes scFly3{0%{opacity:0;transform:translateY(50vh) rotate(-16deg)}55%{opacity:1}100%{opacity:0;transform:translate(18vw,-30vh) scale(1.15)}}' +
+    '@keyframes scFly4{0%{opacity:0;transform:translateY(50vh) rotate(16deg)}55%{opacity:1}100%{opacity:0;transform:translate(-18vw,-30vh) scale(1.15)}}' +
+    '#sealedCine .sc-monster{position:absolute;inset:0;margin:auto;height:104%;max-width:none;' +
+    'opacity:0;transform-origin:50% 38%;animation:scRise 5.9s ease 1.25s both;' +
+    'filter:drop-shadow(0 0 44px rgba(255,140,0,.75))}' +
+    '@keyframes scRise{0%{opacity:0;transform:translateY(46%) scale(.55)}14%{opacity:1;transform:translateY(4%) scale(.92)}' +
+    '34%{transform:translateY(0) scale(1)}46%{transform:translate(-1.2%,.6%) scale(1.03) rotate(-.7deg)}' +
+    '52%{transform:translate(1.2%,-.6%) scale(1.05) rotate(.7deg)}62%{transform:scale(1.14)}' +
+    '78%{transform:scale(1.38) translateY(3%)}100%{opacity:1;transform:scale(1.55) translateY(5%)}}' +
+    '#sealedCine .sc-chains{position:absolute;inset:0;display:flex;flex-direction:column;' +
+    'justify-content:space-evenly;align-items:center;opacity:0;animation:scChains 1.5s ease 2.35s both}' +
+    '#sealedCine .sc-chain{font-size:15vw;line-height:.8;letter-spacing:-.32em;color:#cfd6dd;' +
+    'text-shadow:0 0 18px #000,0 4px 6px #000;white-space:nowrap}' +
+    '#sealedCine .sc-chain:nth-child(1){transform:rotate(-13deg)}' +
+    '#sealedCine .sc-chain:nth-child(2){transform:rotate(9deg)}' +
+    '#sealedCine .sc-chain:nth-child(3){transform:rotate(-6deg)}' +
+    '@keyframes scChains{0%{opacity:0;transform:scale(1.25)}18%{opacity:1;transform:scale(1)}' +
+    '42%{transform:translateX(-1.6%)}54%{transform:translateX(1.6%)}66%{transform:translateX(-1%)}' +
+    '78%{opacity:1;transform:scale(1.06)}100%{opacity:0;transform:scale(1.9) rotate(7deg);filter:blur(3px)}}' +
+    '#sealedCine .sc-boom{position:absolute;inset:0;opacity:0;background:radial-gradient(circle at 50% 42%,' +
+    '#fff 0,#ffe9a8 22%,rgba(255,150,0,.85) 45%,transparent 72%);animation:scBoom 1s ease 3.55s both}' +
+    '@keyframes scBoom{0%{opacity:0;transform:scale(.25)}22%{opacity:1}100%{opacity:0;transform:scale(2.3)}}' +
+    '#sealedCine .sc-shard{position:absolute;left:50%;top:44%;font-size:9vw;color:#e8edf2;opacity:0;' +
+    'text-shadow:0 0 14px #000;animation:scShard 1.15s ease-out 3.6s both}' +
+    '@keyframes scShard{0%{opacity:1;transform:translate(-50%,-50%) rotate(0)}' +
+    '100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) rotate(var(--rot))}}' +
+    '#sealedCine .sc-fire{position:absolute;inset:-22%;opacity:0;pointer-events:none;' +
+    'background:radial-gradient(circle at 50% 46%,#fff7d6 0,#ffd23e 16%,#ff7a00 34%,#d63c00 55%,rgba(120,10,0,.92) 76%,#200300 100%);' +
+    'animation:scFire 2.1s ease-in 4.85s both}' +
+    '@keyframes scFire{0%{opacity:0;transform:scale(.12)}38%{opacity:.96}72%{opacity:1;transform:scale(1.18)}' +
+    '100%{opacity:.94;transform:scale(1.34)}}' +
+    '#sealedCine .sc-flame{position:absolute;bottom:-6%;font-size:17vw;opacity:0;' +
+    'animation:scFlame 1.9s ease-in 5s both}' +
+    '@keyframes scFlame{0%{opacity:0;transform:translateY(42%) scale(.6)}35%{opacity:1}' +
+    '100%{opacity:.95;transform:translateY(-34%) scale(1.5)}}' +
+    '#sealedCine .sc-text{position:absolute;left:0;right:0;top:7%;text-align:center;color:#ffd75e;' +
+    'font-size:8.4vw;font-weight:900;text-shadow:0 0 22px #ff6a00,0 3px 4px #000;opacity:0;' +
+    'animation:scText 2.1s ease 1.5s both}' +
+    '#sealedCine .sc-text2{top:auto;bottom:9%;color:#fff;font-size:9.4vw;' +
+    'text-shadow:0 0 26px #ff3c00,0 3px 5px #000;animation:scText 2.6s ease 3.7s both}' +
+    '@keyframes scText{0%{opacity:0;transform:scale(.6)}18%{opacity:1;transform:scale(1.08)}' +
+    '30%{transform:scale(1)}82%{opacity:1}100%{opacity:0}}' +
+    '#sealedCine.sc-foe .sc-monster{animation-name:scRiseFoe}' +
+    '@keyframes scRiseFoe{0%{opacity:0;transform:translateY(46%) scale(.55)}14%{opacity:1;transform:translateY(4%) scale(.98)}' +
+    '34%{transform:scale(1.08)}52%{transform:scale(1.16) rotate(.7deg)}72%{transform:scale(1.5) translateY(4%)}' +
+    '100%{opacity:1;transform:scale(1.85) translateY(7%)}}' +
+    '@keyframes scFadeIn{from{opacity:0}to{opacity:1}}' +
+    '@keyframes scFadeOut{to{opacity:0;visibility:hidden}}' +
+    '@media (prefers-reduced-motion:reduce){#sealedCine *{animation-duration:.01s!important}}';
+    document.head.appendChild(st);
+  }
+  function playSealedCinematic(key, winnerIsMe, done) {
+    if (sealedCinePlayed[key]) { if (done) done(); return false; }
+    sealedCinePlayed[key] = true;
+    sealedCineCss();
+    if (sealedCineEl) sealedCineEl.remove();
+    var el = document.createElement('div');
+    el.id = 'sealedCine';
+    if (!winnerIsMe) el.className = 'sc-foe';
+    var html = '';
+    SEALED_IDS.forEach(function (id, i) {
+      html += '<img class="sc-piece sc-p' + i + '" src="' + exImg(id) + '" alt="">';
+    });
+    html += '<img class="sc-monster" src="' + exImg('xfull') + '" alt="">';
+    html += '<div class="sc-chains"><div class="sc-chain">⛓⛓⛓⛓⛓</div>' +
+      '<div class="sc-chain">⛓⛓⛓⛓⛓</div><div class="sc-chain">⛓⛓⛓⛓⛓</div></div>';
+    html += '<div class="sc-boom"></div>';
+    ['-42vw,-34vh,-160deg', '40vw,-30vh,150deg', '-46vw,18vh,-120deg',
+     '44vw,24vh,190deg', '-18vw,-44vh,-200deg', '16vw,42vh,140deg'].forEach(function (v) {
+      var a = v.split(',');
+      html += '<div class="sc-shard" style="--dx:' + a[0] + ';--dy:' + a[1] + ';--rot:' + a[2] + '">⛓</div>';
+    });
+    html += '<div class="sc-fire"></div>';
+    [2, 24, 46, 68, 86].forEach(function (left, i) {
+      html += '<div class="sc-flame" style="left:' + left + '%;animation-delay:' + (5 + i * 0.14) + 's">🔥</div>';
+    });
+    html += '<div class="sc-text">اكتمل المختوم الأبدي!</div>';
+    html += '<div class="sc-text sc-text2">' +
+      (winnerIsMe ? 'انكسر الختم! هجوم المختوم الأبدي! 🔥' : 'انكسر الختم! نار المختوم الأبدي! 🔥') + '</div>';
+    el.innerHTML = html;
+    document.body.appendChild(el);
+    sealedCineEl = el;
+    setTimeout(function () {
+      if (sealedCineEl === el) sealedCineEl = null;
+      el.remove();
+      if (done) done();
+    }, SEALED_CINE_MS);
+    return true;
+  }
+  function stopSealedCinematic() {
+    if (sealedCineEl) { sealedCineEl.remove(); sealedCineEl = null; }
+  }
+
   // Sealed One win: all five parts in my hand (checked after every draw,
   // including the opening hand).
   var _draw = draw;
@@ -114,8 +230,9 @@
       yugiSay('win', true);
       document.getElementById('endTitle').textContent = 'كسبت بالمختوم الأبدي! 🏆';
       document.getElementById('endSub').textContent = 'جمعت أجزاء المختوم الأبدي الخمسة في إيدك، فانكسر الختم وكسبت المبارزة فورًا!';
-      endOverlay.hidden = false;
+      endOverlay.hidden = true;
       render();
+      playSealedCinematic('ai:' + Date.now(), true, function () { endOverlay.hidden = false; });
       return true;
     }
     return _checkEnd();
@@ -671,6 +788,15 @@
     if (st.over) {
       var won = st.winner === 'me';
       yugiSay(won ? 'win' : 'lose', true);
+      if (st.sealedWin && !sealedCinePlayed['match:' + st.matchId]) {
+        endOverlay.hidden = true;
+        render();
+        playSealedCinematic('match:' + st.matchId, st.sealedWin.by === 'me', function () {
+          if (matchState && matchState.matchId === st.matchId && matchState.over) endOverlay.hidden = false;
+        });
+        clearTimeout(autoPhaseTimer);
+        return;
+      }
       document.getElementById('endTitle').textContent = won ? 'كسبت المبارزة! 🏆' : 'خسرت المبارزة';
       document.getElementById('endSub').textContent = st.reason || '';
       document.getElementById('rematch').textContent =
@@ -759,6 +885,7 @@
     }
     if (closeTrapPrompt) { closeTrapPrompt(); closeTrapPrompt = null; }
     trapPromptId = null; trapWaitId = null; lastFxVersion = 0; fxMatchId = null; animatedEvents = {};
+    stopSealedCinematic();
     matchActive = false; matchState = null; duelWith = null;
     stopMatchPoll();
   }
