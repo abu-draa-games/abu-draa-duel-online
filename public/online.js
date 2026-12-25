@@ -396,6 +396,12 @@
   var queuedState = null;
   var autoPhaseTimer = null;
   var discWarnedFor = null;
+  var trapPromptId = null;       // pending trap prompt currently on screen
+  var closeTrapPrompt = null;
+  var trapWaitId = null;         // attacker-side "waiting" toast shown once
+  var lastFxVersion = 0;         // flourishes/messages run once per version
+  var fxMatchId = null;
+  var animatedEvents = {};       // matchId:version already animated here
 
   function dummyCard() {
     return { id: 'hidden', kind: 'm', atk: 0, def: 0, level: 0, tributes: 0, img: '', label: 'مقلوب' };
@@ -419,6 +425,7 @@
     var prev = matchState;
     // Unchanged poll: keep local UI state (selection, tribute picking,
     // attack animation) exactly as-is; only surface disconnects.
+    if (prev && prev.matchId === st.matchId && st.version < prev.version) return;
     if (prev && prev.matchId === st.matchId && prev.version === st.version) {
       if (!st.over && !st.opp.connected && discWarnedFor !== st.matchId + ':disc') {
         discWarnedFor = st.matchId + ':disc';
@@ -427,16 +434,20 @@
       return;
     }
     var isNew = !prev || prev.matchId !== st.matchId;
+    if (fxMatchId !== st.matchId) { fxMatchId = st.matchId; lastFxVersion = 0; animatedEvents = {}; }
+    var eventKey = st.matchId + ':' + st.version;
     var versionChanged = isNew || st.version !== prev.version;
     // Animate the opponent's attack on the pre-attack board, then apply.
-    if (!isNew && versionChanged && st.lastAction && st.lastAction.type === 'attack' &&
+    if (!isNew && versionChanged && !animatedEvents[eventKey] && st.lastAction &&
+        st.lastAction.type === 'attack' &&
         st.lastAction.by !== st.you && typeof G !== 'undefined' && G && !G.over) {
       var la = st.lastAction;
       var aEl = fieldEl('opp', la.attacker);
       var tEl = la.target >= 0 ? fieldEl('me', la.target) : document.querySelector('.lp-box.bottom');
       if (aEl) {
+        animatedEvents[eventKey] = true; // يتلعب مرة واحدة بس، البولينج ميعيدوش
         animatingRemote = true;
-        if (la.trapId) setTimeout(function () { revealCardFx(cardOf(la.trapId), 'فخك اتفعّل!'); }, 520);
+        if (la.trapId) setTimeout(function () { revealCardFx(cardOf(la.trapId), 'فخك اتفعّل!', eventKey + ':trap'); yugiSay('trap', true); }, 520);
         attackFx(aEl, tEl, { amount: la.damage || 0,
           at: la.damageTo === st.you ? 'target' : 'attacker',
           destroyed: la.destroyed === 'target' ? 'attacker' : la.destroyed === 'attacker' ? 'target' : la.destroyed },
@@ -445,7 +456,7 @@
             var next = queuedState || st; queuedState = null;
             matchState = prev; // so version diff/fx logic runs for real
             applyMatchState(next);
-          }, cardOf(la.cardId), false);
+          }, cardOf(la.cardId), false, eventKey + ':attack');
         return;
       }
     }
@@ -466,7 +477,10 @@
     duel.hidden = false; waiting.hidden = true;
     if (isNew || !prev || prev.phase !== st.phase || prev.myTurn !== st.myTurn) setPhase(st.phase);
     else render();
-    if (versionChanged && st.message && !isNew) say(st.message, 3200);
+    var fxOnce = versionChanged && st.version > lastFxVersion;
+    if (fxOnce) lastFxVersion = st.version;
+    if (fxOnce && st.message && !isNew && !(st.pendingTrap && st.pendingTrap.mine)) say(st.message, 3200);
+    syncTrapPrompt(st);
     if (isNew) {
       endOverlay.hidden = true;
       if (st.me.hand.length) showPreview(G.me.hand[0]);
@@ -475,20 +489,20 @@
       setTimeout(function () { yugiSay('start', true); }, 650);
     }
     // Remote/local action flourishes (visual only; state already synced).
-    if (versionChanged && !isNew && st.lastAction) {
+    if (fxOnce && !isNew && st.lastAction) {
       var a = st.lastAction, mine = a.by === st.you;
       if (a.type === 'summon' && !a.faceDown && a.cardId) {
         showPreview(cardOf(a.cardId));
-        summonFx(mine ? 'me' : 'opp', a.slot);
+        summonFx(mine ? 'me' : 'opp', a.slot, eventKey + ':summon');
         if (mine) yugiSay(cardOf(a.cardId).atk >= 2500 ? 'bigSummon' : 'summon', true);
         else if (cardOf(a.cardId).atk >= 2700) yugiSay('foeStrong');
       } else if (a.type === 'summon' && a.faceDown && mine) yugiSay('setCard');
       else if (a.type === 'spell' && a.cardId) {
-        revealCardFx(cardOf(a.cardId), mine ? 'سحرك اتفعّل!' : 'سحر الخصم اتفعّل!');
+        revealCardFx(cardOf(a.cardId), mine ? 'سحرك اتفعّل!' : 'سحر الخصم اتفعّل!', eventKey + ':spell');
         if (mine) yugiSay('spell');
       } else if (a.type === 'flip' && a.cardId) showPreview(cardOf(a.cardId));
-      else if (a.type === 'attack' && a.trapId && mine)
-        revealCardFx(cardOf(a.trapId), 'فخ الخصم اتفعّل!');
+      else if (a.type === 'attack' && a.trapId)
+        revealCardFx(cardOf(a.trapId), mine ? 'فخ الخصم اتفعّل!' : 'فخك اتفعّل!', eventKey + ':trap');
       if (a.type === 'turn' && st.myTurn && !st.over)
         setTimeout(function () { if (matchActive && G && !G.over) yugiSay('turn', true); }, 500);
     }
@@ -517,6 +531,29 @@
       }, 1300);
     }
   }
+
+  // Trap decision window (server pendingTrap): owner is asked exactly once
+  // per prompt id; polling the same state never reopens/repeats it.
+  function syncTrapPrompt(st) {
+    var p = st.pendingTrap;
+    if (!p || st.over) {
+      if (closeTrapPrompt) { closeTrapPrompt(); closeTrapPrompt = null; }
+      trapPromptId = null; trapWaitId = null;
+      return;
+    }
+    if (p.mine) {
+      if (trapPromptId === p.id) return; // already asked, don't repeat
+      trapPromptId = p.id;
+      var left = Math.max(1000, p.deadline - Date.now());
+      closeTrapPrompt = askTrapActivation(cardOf(p.trapId), function (activate) {
+        closeTrapPrompt = null;
+        sendAction({ type: 'trapResponse', promptId: p.id, activate: activate });
+      }, left);
+    } else if (trapWaitId !== p.id) {
+      trapWaitId = p.id;
+      say('استنى، ' + st.opp.username + ' بيقرر يفعّل فخ ولا لا…', 20000);
+    }
+  }
   function sendAction(action) {
     if (!matchActive || sendingAction) return Promise.resolve();
     sendingAction = true;
@@ -525,7 +562,9 @@
       .catch(function (err) {
         sendingAction = false;
         if (err.data && err.data.match) applyMatchState(err.data.match);
-        say(err.message, 3200);
+        // A trap answer that lost the race with the server timeout is
+        // already resolved there; don't toast an error for it.
+        if (action.type !== 'trapResponse') say(err.message, 3200);
       });
   }
   function pollMatch() {
@@ -560,6 +599,8 @@
       api('/api/match/action', { method: 'POST',
         body: JSON.stringify({ action: { type: 'forfeit' } }) }).catch(function () {});
     }
+    if (closeTrapPrompt) { closeTrapPrompt(); closeTrapPrompt = null; }
+    trapPromptId = null; trapWaitId = null; lastFxVersion = 0; fxMatchId = null; animatedEvents = {};
     matchActive = false; matchState = null; duelWith = null;
     stopMatchPoll();
   }
@@ -746,7 +787,7 @@
       }
       render();
     } else if (sideKey === 'me' && kind === 'st' && slot.faceDown && slot.card.kind === 't') {
-      say('فخك المقلوب جاهز، هيتفعل لوحده لما ' + G.oppName + ' يهاجم');
+      say('فخك المقلوب جاهز، لما ' + G.oppName + ' يهاجم هتتسأل تفعّله ولا لا');
     }
   };
   // Server decides the end (incl. sealed-one win) in online matches.

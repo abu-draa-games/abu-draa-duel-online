@@ -84,3 +84,16 @@ who starts. Exclusive god/sealed cards work for Mohamed's account only.
 Matches are in-memory on the single Render instance (accounts/decks persist
 in Postgres). Test: `node test-duel.js` (two simulated accounts, several
 turns, mirror-state assertions).
+
+## Trap choice + animation dedup (v1.2.0)
+When an attack is declared against a face-down trap, resolution pauses:
+the trap owner is asked once (تفعيل الفخ / لا, trap card shown, 20s countdown;
+timeout = لا and the trap stays face-down and hidden). Online this is a
+server `pendingTrap` state (`trapResponse` action, only the owner can answer,
+duplicate/late answers rejected, one prompt per attack); in AI mode the same
+prompt pauses the AI battle. Declining keeps the trap set for a later attack.
+Animations are deduped per match event/version (`matchId:version`): polling
+the same state never replays attack/trap/damage/hologram effects, and each
+monster's attack is declared exactly once. Tests: `node test-trap.js`
+(activate/decline/timeout/duplicate/AI prompt/animation dedup) plus
+`node test-duel.js`.

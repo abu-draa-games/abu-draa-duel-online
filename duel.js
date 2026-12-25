@@ -16,6 +16,7 @@ const EXCLUSIVE = {
 };
 const SEALED=['x001','x002','x003','x004','x005'];
 const PHASES=['DP','SP','M1','BP','M2','EP'];
+const TRAP_TIMEOUT_MS=Math.max(1000,Number(process.env.TRAP_TIMEOUT_MS)||20000);
 function cardOf(id){
   if(EXCLUSIVE[id]) return {id,kind:'m',...EXCLUSIVE[id]};
   const kind=id[0], n=parseInt(id.slice(1),10);
@@ -54,7 +55,7 @@ function createMatch(fromUser,toUser,fromDeck,toDeck){
   const m={id:nextMatchId++,players:[newSide(fromUser,fromDeck),newSide(toUser,toDeck)],
     turn:0,phase:'DP',turnCount:1,over:false,winner:null,reason:null,
     version:1,message:'حان وقت المبارزة! دور '+fromUser.username,
-    lastAction:{type:'start',by:0},createdAt:Date.now(),finishedAt:null,timers:[]};
+    lastAction:{type:'start',by:0},createdAt:Date.now(),finishedAt:null,timers:[],pendingTrap:null,nextTrapId:1};
   matches.set(m.id,m);
   byUser.set(fromUser.id,m.id); byUser.set(toUser.id,m.id);
   checkSealed(m,0); if(!m.over)checkSealed(m,1);
@@ -80,6 +81,7 @@ function checkDisconnect(m){
 }
 function finish(m,winner,reason){
   if(m.over)return;
+  if(m.pendingTrap){clearTimeout(m.pendingTrap.timer);m.pendingTrap=null;}
   m.over=true;m.winner=winner;m.reason=reason;m.finishedAt=Date.now();
   m.message=reason;m.version++;
   m.timers.forEach(clearTimeout);m.timers=[];
@@ -97,7 +99,7 @@ function checkEnd(m){
 function schedulePhase(m){
   // DP/SP auto-advance on the server so a slow/idle current player
   // cannot freeze the match in Draw/Standby.
-  if(m.over||(m.phase!=='DP'&&m.phase!=='SP'))return;
+  if(m.over||m.pendingTrap||(m.phase!=='DP'&&m.phase!=='SP'))return;
   const v=m.version,ph=m.phase;
   m.timers.push(setTimeout(()=>{if(!m.over&&m.version===v&&m.phase===ph)advance(m,m.turn);},1600));
 }
@@ -158,6 +160,77 @@ function spellBlock(m,idx,c){
     if(freeSlot(self.mon)<0)return 'مربعات الوحوش مليانة';}
   return null;
 }
+
+// ---- trap response window: exactly one prompt, exactly one resolution ----
+// Attack declaration pauses here until the trap owner answers تفعيل / لا
+// or the timeout expires (timeout = لا, trap stays face-down).
+function expireTrap(m,id){
+  const p=m.pendingTrap;
+  if(!p||p.id!==id||m.over)return;
+  resolveAttack(m,p,false,true);
+}
+function resolveAttack(m,p,activate,timedOut){
+  // Claim the pending prompt first: any duplicate/late answer finds nothing.
+  if(m.pendingTrap!==p)return 'الفخ ده اتحسم خلاص.';
+  m.pendingTrap=null;
+  clearTimeout(p.timer);
+  const idx=p.attacker,ai=p.attackerSlot,ti=p.target;
+  const self=m.players[idx],foe=m.players[1-idx];
+  const atk=self.mon[ai];
+  const action={type:'attack',by:idx,attacker:ai,target:ti,cardId:atk?atk.id:p.cardId,
+    trapPromptId:p.id};
+  if(!atk){bump(m,'الوحش المهاجم مبقاش في الملعب، الهجوم وقف.',action);return null;}
+  const atkCard=cardOf(atk.id);
+  let atkVal=atkCard.atk+(atk.boost||0);
+  if(activate){
+    const trap=foe.st[p.trapSlot];
+    if(!trap||trap.id!==p.trapId){ // trap vanished meanwhile: attack proceeds
+      action.trapGone=true;
+    }else{
+      foe.st[p.trapSlot]=null; // consumed exactly once, before effects
+      action.trapId=trap.id;action.trapSlot=p.trapSlot;
+      const fx=cardOf(trap.id).fx;
+      if(fx===0){bump(m,foe.username+' فعّل فخ: هجوم '+self.username+' اتلغى!',action);return null;}
+      if(fx===1){self.mon[ai]=null;
+        bump(m,foe.username+' فعّل فخ: وحش '+self.username+' المهاجم اتدمر!',action);
+        checkEnd(m);return null;}
+      if(fx===2){atk.boost=(atk.boost||0)-Math.floor(atkVal/2);atkVal=atkCard.atk+atk.boost;
+        action.trapMsg=foe.username+' فعّل فخ: هجوم الوحش قل للنص!';}
+      else{self.lp-=800;action.trapMsg=foe.username+' فعّل فخ: '+self.username+' خسر 800 نقطة حياة!';}
+      if(checkEnd(m)){bump(m,m.message,action);return null;}
+    }
+  }else{
+    // Declined (or timeout): trap stays face-down and hidden; no trapId leaks.
+    if(p.trapSlot>=0){action.trapDeclined=true;action.trapTimedOut=!!timedOut;}
+  }
+  let msg;
+  if(ti<0||!foe.mon[ti]){foe.lp-=atkVal;action.damage=atkVal;action.damageTo=1-idx;
+    msg=self.username+' هاجم مباشرة على نقاط حياة '+foe.username+'! ضرر '+atkVal;}
+  else{
+    const t=foe.mon[ti],tc=cardOf(t.id);action.targetId=t.id;
+    let flipped='';
+    if(t.faceDown){t.faceDown=false;t.pos='def';
+      flipped='الوحش المقلوب اتقلب: ★'+tc.level+' DEF/'+tc.def+'. ';}
+    if(t.pos==='atk'){const tVal=tc.atk+(t.boost||0);
+      if(atkVal>tVal){foe.mon[ti]=null;foe.lp-=atkVal-tVal;action.damage=atkVal-tVal;action.damageTo=1-idx;action.destroyed='target';
+        msg=flipped+'وحش '+foe.username+' اتدمر! ضرر '+(atkVal-tVal);}
+      else if(atkVal<tVal){self.mon[ai]=null;self.lp-=tVal-atkVal;action.damage=tVal-atkVal;action.damageTo=idx;action.destroyed='attacker';
+        msg=flipped+'وحش '+self.username+' اتدمر! ضرر '+(tVal-atkVal);}
+      else{foe.mon[ti]=null;self.mon[ai]=null;action.destroyed='both';
+        msg=flipped+'الوحشين قوتهم متعادلة واتدمروا مع بعض!';}
+    }else{
+      if(atkVal>tc.def){foe.mon[ti]=null;action.destroyed='target';
+        msg=flipped+self.username+' كسر دفاع وحش '+foe.username+' ودمره من غير ضرر نقاط!';}
+      else if(atkVal<tc.def){self.lp-=tc.def-atkVal;action.damage=tc.def-atkVal;action.damageTo=idx;
+        msg=flipped+'دفاع وحش '+foe.username+' أقوى! ضرر '+(tc.def-atkVal);}
+      else msg=flipped+'الهجوم والدفاع متعادلين، الوحش فضل ومفيش ضرر';
+    }
+  }
+  if(action.trapMsg)msg=action.trapMsg+' '+msg;
+  bump(m,msg,action);
+  checkEnd(m);
+  return null;
+}
 // Returns error string or null. All rules enforced here, authoritatively.
 function applyAction(m,idx,a){
   if(!a||typeof a.type!=='string')return 'حركة مش معروفة.';
@@ -175,6 +248,18 @@ function applyAction(m,idx,a){
     return null;
   }
   if(m.over)return 'المبارزة خلصت.';
+  if(m.pendingTrap){
+    const p=m.pendingTrap;
+    if(Date.now()>=p.deadline){expireTrap(m,p.id);if(m.over)return 'المبارزة خلصت.';}
+    else{
+      if(a.type!=='trapResponse')
+        return idx===p.defender?'اختار الأول: تفعّل فخك ولا لا؟':'استنى، الخصم بيقرر يفعّل فخ ولا لا.';
+      if(idx!==p.defender)return 'قرار الفخ لصاحب الفخ بس.';
+      if(Number(a.promptId)!==p.id)return 'قرار الفخ ده قديم واتحسم خلاص.';
+      return resolveAttack(m,p,a.activate===true,false);
+    }
+  }
+  if(a.type==='trapResponse')return 'مفيش فخ مستني قرار دلوقتي.';
   if(m.turn!==idx)return 'مش دورك دلوقتي، استنى دورك.';
   const self=m.players[idx],foe=m.players[1-idx];
   const inMain=m.phase==='M1'||m.phase==='M2';
@@ -275,51 +360,17 @@ function applyAction(m,idx,a){
     if(atk.attacked)return 'الوحش ده هاجم الدور ده خلاص.';
     if(ti>=0&&!foe.mon[ti])return 'مفيش وحش خصم هنا.';
     if(ti<0&&fieldIdx(foe).length)return 'لازم تهاجم وحوش الخصم الأول، الهجوم المباشر بس لو معندوش وحوش.';
-    atk.attacked=true;
-    const atkCard=cardOf(atk.id);
-    let atkVal=atkCard.atk+(atk.boost||0);
-    const action={type:'attack',by:idx,attacker:ai,target:ti,cardId:atk.id};
-    // Defender's face-down trap auto-responds (deterministic, both see it).
+    atk.attacked=true; // declaration counts once, even while trap decision pends
     const trapIdx=foe.st.findIndex(s=>s&&s.faceDown&&cardOf(s.id).kind==='t');
-    if(trapIdx>=0){
-      const trap=foe.st[trapIdx];foe.st[trapIdx]=null;
-      action.trapId=trap.id;action.trapSlot=trapIdx;
-      const fx=cardOf(trap.id).fx;
-      if(fx===0){bump(m,foe.username+' فعّل فخ: هجوم '+self.username+' اتلغى!',action);return null;}
-      if(fx===1){self.mon[ai]=null;
-        bump(m,foe.username+' فعّل فخ: وحش '+self.username+' المهاجم اتدمر!',action);
-        checkEnd(m);return null;}
-      if(fx===2){atk.boost=(atk.boost||0)-Math.floor(atkVal/2);atkVal=atkCard.atk+atk.boost;
-        action.trapMsg=foe.username+' فعّل فخ: هجوم الوحش قل للنص!';}
-      else{self.lp-=800;action.trapMsg=foe.username+' فعّل فخ: '+self.username+' خسر 800 نقطة حياة!';}
-      if(checkEnd(m)){bump(m,m.message,action);return null;}
-    }
-    let msg;
-    if(ti<0){foe.lp-=atkVal;action.damage=atkVal;action.damageTo=1-idx;
-      msg=self.username+' هاجم مباشرة على نقاط حياة '+foe.username+'! ضرر '+atkVal;}
-    else{
-      const t=foe.mon[ti],tc=cardOf(t.id);action.targetId=t.id;
-      let flipped='';
-      if(t.faceDown){t.faceDown=false;t.pos='def';
-        flipped='الوحش المقلوب اتقلب: ★'+tc.level+' DEF/'+tc.def+'. ';}
-      if(t.pos==='atk'){const tVal=tc.atk+(t.boost||0);
-        if(atkVal>tVal){foe.mon[ti]=null;foe.lp-=atkVal-tVal;action.damage=atkVal-tVal;action.damageTo=1-idx;action.destroyed='target';
-          msg=flipped+'وحش '+foe.username+' اتدمر! ضرر '+(atkVal-tVal);}
-        else if(atkVal<tVal){self.mon[ai]=null;self.lp-=tVal-atkVal;action.damage=tVal-atkVal;action.damageTo=idx;action.destroyed='attacker';
-          msg=flipped+'وحش '+self.username+' اتدمر! ضرر '+(tVal-atkVal);}
-        else{foe.mon[ti]=null;self.mon[ai]=null;action.destroyed='both';
-          msg=flipped+'الوحشين قوتهم متعادلة واتدمروا مع بعض!';}
-      }else{
-        if(atkVal>tc.def){foe.mon[ti]=null;action.destroyed='target';
-          msg=flipped+self.username+' كسر دفاع وحش '+foe.username+' ودمره من غير ضرر نقاط!';}
-        else if(atkVal<tc.def){self.lp-=tc.def-atkVal;action.damage=tc.def-atkVal;action.damageTo=idx;
-          msg=flipped+'دفاع وحش '+foe.username+' أقوى! ضرر '+(tc.def-atkVal);}
-        else msg=flipped+'الهجوم والدفاع متعادلين، الوحش فضل ومفيش ضرر';
-      }
-    }
-    if(action.trapMsg)msg=action.trapMsg+' '+msg;
-    bump(m,msg,action);
-    checkEnd(m);
+    const p={id:m.nextTrapId++,attacker:idx,defender:1-idx,attackerSlot:ai,target:ti,
+      cardId:atk.id,trapSlot:trapIdx,trapId:trapIdx>=0?foe.st[trapIdx].id:null,
+      deadline:Date.now()+TRAP_TIMEOUT_MS,timer:null};
+    m.pendingTrap=p;
+    if(trapIdx<0)return resolveAttack(m,p,false,false); // no trap: resolve now
+    p.timer=setTimeout(()=>expireTrap(m,p.id),TRAP_TIMEOUT_MS);
+    if(p.timer.unref)p.timer.unref();
+    bump(m,self.username+' أعلن الهجوم! '+foe.username+' بيقرر يفعّل فخ ولا لا…',
+      {type:'trapPrompt',by:idx,attacker:ai,target:ti,cardId:atk.id,trapPromptId:p.id});
     return null;
   }
   return 'حركة مش معروفة.';
@@ -340,14 +391,22 @@ function sideView(m,idx,viewer){
     connected:Date.now()-s.lastSeen<=20000};
 }
 function stateFor(m,viewer){
+  if(m.pendingTrap&&Date.now()>=m.pendingTrap.deadline)expireTrap(m,m.pendingTrap.id);
   checkDisconnect(m);
+  const p=m.pendingTrap;
+  const pendingTrap=p?{id:p.id,mine:p.defender===viewer,deadline:p.deadline,
+    timeoutMs:TRAP_TIMEOUT_MS,
+    // Only the trap owner ever sees which trap it is.
+    trapId:p.defender===viewer?p.trapId:null,
+    trapSlot:p.defender===viewer?p.trapSlot:null,
+    attackerSlot:p.attackerSlot,target:p.target}:null;
   return {matchId:m.id,version:m.version,you:viewer,
     me:sideView(m,viewer,viewer),opp:sideView(m,1-viewer,viewer),
     myTurn:m.turn===viewer,turnName:m.players[m.turn].username,
     phase:m.phase,turnCount:m.turnCount,over:m.over,
     winner:m.winner==null?null:(m.winner===viewer?'me':'opp'),
     winnerName:m.winner==null?null:m.players[m.winner].username,
-    reason:m.reason,message:m.message,lastAction:m.lastAction};
+    reason:m.reason,message:m.message,lastAction:m.lastAction,pendingTrap};
 }
 module.exports={createMatch,matchForUser,applyAction,stateFor,touch,defaultDeck,
-  pendingDecks,cardOf};
+  pendingDecks,cardOf,TRAP_TIMEOUT_MS};
