@@ -1,0 +1,36 @@
+name: Unzip game
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract zip into repo root
+        run: |
+          python3 - << 'PY'
+          import zipfile, os, shutil, pathlib
+          z='abu-draa-duel-online.zip'
+          dest=pathlib.Path('/tmp/extract')
+          dest.mkdir(exist_ok=True)
+          with zipfile.ZipFile(z) as f:
+              f.extractall(dest)
+          entries=[p for p in dest.iterdir() if p.name!='__MACOSX']
+          src=entries[0] if len(entries)==1 and entries[0].is_dir() else dest
+          for p in src.iterdir():
+              if p.name=='__MACOSX': continue
+              target=pathlib.Path(p.name)
+              if target.exists():
+                  if target.is_dir(): shutil.rmtree(target)
+                  else: target.unlink()
+              shutil.move(str(p), str(target))
+          os.remove(z)
+          wf=pathlib.Path('.github/workflows/unzip.yml')
+          if wf.exists(): wf.unlink()
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Upload game contents'
+          git push
