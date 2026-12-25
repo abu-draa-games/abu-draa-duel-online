@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: abu-draa-duel-online
+    runtime: node
+    region: frankfurt
+    plan: free
+    buildCommand: "true"
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # Optional but strongly recommended: a Postgres connection string
+      # (e.g. a free Render Postgres or Neon database). Without it, accounts
+      # live in a local SQLite file that Render's free plan wipes on every
+      # restart/redeploy. Using Postgres also requires installing the
+      # optional pg package once: change buildCommand to "npm install pg".
+      - key: DATABASE_URL
+        sync: false

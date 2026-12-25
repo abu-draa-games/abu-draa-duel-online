@@ -1,0 +1,293 @@
+// Abu Draa Duel Online — server version of the exact exported game.
+// Zero external dependencies: Node built-ins only (http, crypto, fs, zlib,
+// node:sqlite). Developer: Mohamed Alnaghi
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const zlib = require('zlib');
+const { openStore } = require('./db');
+
+const PORT = process.env.PORT || 3000;
+const SESSION_DAYS = 30;
+const ONLINE_WINDOW_MS = 45 * 1000; // heartbeat every ~15s from the client
+const EXCLUSIVE_EMAIL = 'mohamedalnaghiii@gmail.com';
+const EXCLUSIVE_USERNAME = 'Mohamed Alnaghi';
+const EXCLUSIVE_IDS = ['g001', 'g002', 'g003', 'x001', 'x002', 'x003', 'x004', 'x005'];
+
+let store = null;
+
+// ------------------------------------------------------------- passwords ----
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 });
+  return ['scrypt', 16384, 8, 1, salt.toString('base64'), hash.toString('base64')].join('$');
+}
+function verifyPassword(password, stored) {
+  try {
+    const [, N, r, p, saltB64, hashB64] = String(stored).split('$');
+    const expected = Buffer.from(hashB64, 'base64');
+    const actual = crypto.scryptSync(password, Buffer.from(saltB64, 'base64'), expected.length,
+      { N: Number(N), r: Number(r), p: Number(p) });
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  } catch { return false; }
+}
+
+// -------------------------------------------------------------- sessions ----
+function newSessionToken() { return crypto.randomBytes(32).toString('base64url'); }
+function tokenHash(token) { return crypto.createHash('sha256').update(token).digest('hex'); }
+function parseCookies(req) {
+  const out = {};
+  String(req.headers.cookie || '').split(';').forEach((part) => {
+    const i = part.indexOf('=');
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  });
+  return out;
+}
+function sessionCookie(req, token, maxAgeSec) {
+  const secure = req.headers['x-forwarded-proto'] === 'https';
+  return `sid=${encodeURIComponent(token)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}` +
+    (secure ? '; Secure' : '');
+}
+async function currentUser(req) {
+  const token = parseCookies(req).sid;
+  if (!token) return null;
+  const userId = await store.getSessionUserId(tokenHash(token));
+  if (!userId) return null;
+  return store.getUserById(userId);
+}
+async function startSession(req, res, userId) {
+  const token = newSessionToken();
+  await store.createSession(tokenHash(token), userId, Date.now() + SESSION_DAYS * 24 * 3600 * 1000);
+  res.setHeader('Set-Cookie', sessionCookie(req, token, SESSION_DAYS * 24 * 3600));
+}
+
+// -------------------------------------------------------------- exclusive ---
+function isExclusive(user) {
+  if (!user) return false;
+  return String(user.email || '').toLowerCase() === EXCLUSIVE_EMAIL ||
+    String(user.username || '').trim() === EXCLUSIVE_USERNAME;
+}
+function publicUser(user) {
+  return {
+    username: user.username,
+    email: user.email,
+    exclusive: isExclusive(user),
+    deck: user.deck || null,
+    deckName: user.deckName || null,
+  };
+}
+
+// ---------------------------------------------------------------- helpers ---
+function sendJson(res, status, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > 64 * 1024) { reject(new Error('too-large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { reject(new Error('bad-json')); }
+    });
+    req.on('error', reject);
+  });
+}
+// Simple in-memory rate limit for auth endpoints (per IP).
+const authHits = new Map();
+function rateLimited(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '?').split(',')[0].trim();
+  const now = Date.now();
+  const hits = (authHits.get(ip) || []).filter((t) => now - t < 10 * 60 * 1000);
+  hits.push(now); authHits.set(ip, hits);
+  return hits.length > 30;
+}
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function cleanUsername(v) { return String(v || '').trim().replace(/\s+/g, ' '); }
+
+function validDeck(deck, exclusive) {
+  if (!Array.isArray(deck) || deck.length < 1 || deck.length > 60) return 'المجموعة لازم تكون من 1 لـ 60 كارت.';
+  const counts = {};
+  for (const id of deck) {
+    if (typeof id !== 'string') return 'في كارت مش معروف في المجموعة.';
+    if (EXCLUSIVE_IDS.includes(id)) {
+      if (!exclusive) return 'في كروت حصرية مش متاحة لحسابك.';
+    } else {
+      const m = /^([mst])(\d{3})$/.exec(id);
+      if (!m || Number(m[2]) < 1 || Number(m[2]) > 100) return 'في كارت مش معروف في المجموعة: ' + id;
+    }
+    counts[id] = (counts[id] || 0) + 1;
+    const max = EXCLUSIVE_IDS.includes(id) ? 1 : 3;
+    if (counts[id] > max) return 'ممنوع أكتر من ' + max + ' نسخة من نفس الكارت.';
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------- API ----
+async function api(req, res, pathname) {
+  const method = req.method;
+  try {
+    if (method === 'POST' && (pathname === '/api/register' || pathname === '/api/login')) {
+      if (rateLimited(req)) return sendJson(res, 429, { error: 'محاولات كتير، استنى شوية وجرّب تاني.' });
+      const body = await readBody(req);
+      const password = String(body.password || '');
+      if (pathname === '/api/register') {
+        const email = String(body.email || '').trim().toLowerCase();
+        const username = cleanUsername(body.username);
+        if (!EMAIL_RE.test(email)) return sendJson(res, 400, { error: 'اكتب إيميل صحيح.' });
+        if (username.length < 2 || username.length > 32)
+          return sendJson(res, 400, { error: 'اسم المستخدم لازم يكون من 2 لـ 32 حرف.' });
+        if (password.length < 6) return sendJson(res, 400, { error: 'كلمة السر لازم تكون 6 حروف أو أرقام على الأقل.' });
+        let user;
+        try {
+          user = await store.createUser({ email, username, passHash: hashPassword(password) });
+        } catch (e) {
+          if (e.code === 'exists') return sendJson(res, 409, { error: 'الإيميل أو اسم المستخدم مستخدم قبل كده.' });
+          throw e;
+        }
+        await store.touchPresence(user.id, 'online');
+        await startSession(req, res, user.id);
+        return sendJson(res, 201, { user: publicUser(user) });
+      }
+      // login: username OR email + password
+      const login = String(body.username || body.email || body.login || '').trim().toLowerCase();
+      if (!login || !password) return sendJson(res, 400, { error: 'اكتب اسم المستخدم وكلمة السر.' });
+      const user = await store.getUserByLogin(login);
+      if (!user || !verifyPassword(password, user.passHash))
+        return sendJson(res, 401, { error: 'اسم المستخدم أو كلمة السر غلط.' });
+      await store.touchPresence(user.id, 'online');
+      await startSession(req, res, user.id);
+      return sendJson(res, 200, { user: publicUser(user) });
+    }
+
+    if (method === 'POST' && pathname === '/api/logout') {
+      const token = parseCookies(req).sid;
+      if (token) await store.deleteSession(tokenHash(token));
+      res.setHeader('Set-Cookie', sessionCookie(req, '', 0));
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'GET' && pathname === '/api/me') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      return sendJson(res, 200, { user: publicUser(user) });
+    }
+
+    if (method === 'POST' && pathname === '/api/heartbeat') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const body = await readBody(req).catch(() => ({}));
+      await store.touchPresence(user.id, body.status === 'duel' ? 'duel' : 'online');
+      return sendJson(res, 200, { ok: true });
+    }
+
+    if (method === 'GET' && pathname === '/api/online') {
+      const user = await currentUser(req);
+      if (user) await store.touchPresence(user.id, user.status === 'duel' ? 'duel' : 'online');
+      const players = await store.listOnline(Date.now() - ONLINE_WINDOW_MS);
+      return sendJson(res, 200, { players, me: user ? user.username : null });
+    }
+
+    if (method === 'POST' && pathname === '/api/deck') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const body = await readBody(req);
+      const err = validDeck(body.deck, isExclusive(user));
+      if (err) return sendJson(res, 400, { error: err });
+      const deckName = cleanUsername(body.deckName).slice(0, 60) || null;
+      await store.saveDeck(user.id, body.deck, deckName);
+      return sendJson(res, 200, { ok: true, deck: body.deck, deckName });
+    }
+    if (method === 'GET' && pathname === '/api/deck') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      return sendJson(res, 200, { deck: user.deck || null, deckName: user.deckName || null });
+    }
+
+    if (method === 'POST' && pathname === '/api/challenge') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const body = await readBody(req);
+      const toName = cleanUsername(body.to || body.username);
+      const to = await store.getUserByUsernameLower(toName.toLowerCase());
+      if (!to) return sendJson(res, 404, { error: 'اللاعب ده مش موجود.' });
+      if (to.id === user.id) return sendJson(res, 400, { error: 'مينفعش تتحدى نفسك.' });
+      if (Date.now() - to.lastSeen > ONLINE_WINDOW_MS)
+        return sendJson(res, 409, { error: to.username + ' مش أونلاين دلوقتي.' });
+      const challenge = await store.createChallenge(user, to);
+      return sendJson(res, 201, { challenge });
+    }
+
+    if (method === 'GET' && pathname === '/api/challenges') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const all = await store.listChallenges(user.id);
+      return sendJson(res, 200, {
+        incoming: all.filter((c) => c.toId === user.id),
+        outgoing: all.filter((c) => c.fromId === user.id),
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/challenge/respond') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const body = await readBody(req);
+      const challenge = await store.respondChallenge(Number(body.id), user.id, body.accept === true);
+      if (!challenge) return sendJson(res, 404, { error: 'التحدي ده مش موجود أو خلص.' });
+      return sendJson(res, 200, { challenge });
+    }
+
+    return sendJson(res, 404, { error: 'مش موجود.' });
+  } catch (e) {
+    if (e.message === 'bad-json') return sendJson(res, 400, { error: 'بيانات مش مظبوطة.' });
+    if (e.message === 'too-large') return sendJson(res, 413, { error: 'البيانات كبيرة قوي.' });
+    console.error('[api]', pathname, e);
+    return sendJson(res, 500, { error: 'حصلت مشكلة في السيرفر، جرّب تاني.' });
+  }
+}
+
+// ---------------------------------------------------------------- static ----
+const PUBLIC = path.join(__dirname, 'public');
+const staticCache = new Map();
+function serveStatic(req, res, pathname) {
+  const name = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.slice(1));
+  if (!['index.html', 'online.js'].includes(name) && !/^assets\/cards\/[A-Za-z0-9_.-]+\.webp$/.test(name)) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    return res.end('مش موجود');
+  }
+  if (!staticCache.has(name)) {
+    const buf = fs.readFileSync(path.join(PUBLIC, name));
+    staticCache.set(name, { buf, gz: zlib.gzipSync(buf, { level: 9 }) });
+  }
+  const { buf, gz } = staticCache.get(name);
+  const type = name.endsWith('.js') ? 'text/javascript; charset=utf-8' : name.endsWith('.webp') ? 'image/webp' : 'text/html; charset=utf-8';
+  const headers = { 'Content-Type': type, 'Cache-Control': name.endsWith('.webp') ? 'public, max-age=604800' : 'no-cache' };
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    headers['Content-Encoding'] = 'gzip';
+    headers['Content-Length'] = gz.length;
+    res.writeHead(200, headers);
+    return res.end(req.method === 'HEAD' ? undefined : gz);
+  }
+  headers['Content-Length'] = buf.length;
+  res.writeHead(200, headers);
+  res.end(req.method === 'HEAD' ? undefined : buf);
+}
+
+async function main() {
+  store = await openStore();
+  console.log('[db] storage:', store.kind,
+    store.kind === 'postgres' ? '(persistent)' : '(local file — EPHEMERAL on Render free, see README)');
+  const server = http.createServer((req, res) => {
+    const pathname = new URL(req.url, 'http://localhost').pathname;
+    if (pathname === '/healthz') return sendJson(res, 200, { ok: true, storage: store.kind });
+    if (pathname.startsWith('/api/')) return api(req, res, pathname);
+    if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, pathname);
+    res.writeHead(405); res.end();
+  });
+  server.listen(PORT, () => console.log(`Abu Draa Duel Online listening on :${PORT}`));
+}
+main().catch((e) => { console.error(e); process.exit(1); });
