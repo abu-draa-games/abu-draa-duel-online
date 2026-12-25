@@ -106,3 +106,7 @@ monster's attack is declared exactly once. Tests: `node test-trap.js`
   (gods + sealed + strongest rare monsters) and «مجموعة إكسوديا 🧩»
   (fast assembly ~2-3 turns: e001 search 2, e002 draw 3, e003 recover 2,
   e004 search 1 + draw 2 — exclusive spells, Mohamed only).
+
+## v1.4.1 — exclusive leak fix
+
+Logout/guest/account-switch on the same device no longer inherit Mohamed's private decks or exclusive cards. Root cause: logout buttons were bound to the original `doLogout` function object, so the online wrapper (clearing account/specialDecks/session) never ran. Client now intercepts logout + guest in capture phase, purges exclusive deck/draft/DOM, blocks late auto-login overriding guest, and the server strips exclusive ids/private names from non-exclusive saved decks. Regression: `node test-leak.js`.

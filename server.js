@@ -107,12 +107,18 @@ function isExclusive(user) {
 }
 function publicUser(user) {
   const exclusive = isExclusive(user);
+  // Defense in depth: a non-exclusive account never receives exclusive card
+  // ids or a private deck name, even if its saved deck somehow contains them.
+  const deck = exclusive ? (user.deck || null)
+    : (Array.isArray(user.deck) ? user.deck.filter((id) => !EXCLUSIVE_IDS.includes(id)) : null);
+  const deckName = (!exclusive && SPECIAL_DECKS.some((d) => d.name === user.deckName))
+    ? null : (user.deckName || null);
   return {
     username: user.username,
     email: user.email,
     exclusive,
-    deck: user.deck || null,
-    deckName: user.deckName || null,
+    deck,
+    deckName,
     // Private ready deck: exclusive account only, never sent to anyone else.
     specialDeck: exclusive ? { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK.slice() } : null,
     specialDecks: exclusive
@@ -289,7 +295,8 @@ async function api(req, res, pathname) {
     if (method === 'GET' && pathname === '/api/deck') {
       const user = await currentUser(req);
       if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
-      return sendJson(res, 200, { deck: user.deck || null, deckName: user.deckName || null });
+      const pub = publicUser(user);
+      return sendJson(res, 200, { deck: pub.deck, deckName: pub.deckName });
     }
 
     if (method === 'POST' && pathname === '/api/challenge') {

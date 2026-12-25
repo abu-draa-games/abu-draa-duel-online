@@ -9,7 +9,7 @@
   "scripts": {
     "check": "node --check server.js && node --check db.js && node --check duel.js && node --check public/online.js",
     "start": "node server.js",
-    "test": "node test-duel.js && node test-trap.js && node test-exclusive.js && node test-summon-fx.js && node test-exodia-speed.js"
+    "test": "node test-duel.js && node test-trap.js && node test-exclusive.js && node test-summon-fx.js && node test-exodia-speed.js && node test-leak.js"
   },
-  "version": "1.4.0"
+  "version": "1.4.1"
 }

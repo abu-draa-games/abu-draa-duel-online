@@ -11,6 +11,10 @@
   var specialDeck = null;      // Mohamed's private ready decks (server-sent, exclusive only)
   var specialDecks = [];
   var handledChallenges = {};
+  var guestMode = false;       // guest must never inherit a previous account
+  var authChoiceMade = false;  // stops late auto-login overriding guest/login
+  var SPECIAL_DECK_NAMES = ['مجموعة محمد الخاصة ⭐', 'مجموعة إكسوديا 🧩'];
+  function isExclusiveAccount() { return !!(account && account.exclusive); }
 
   function api(path, options) {
     options = options || {};
@@ -164,7 +168,14 @@
   var _renderGrid = renderGrid;
   renderGrid = function () {
     _renderGrid();
-    if (!account || !account.exclusive) return;
+    if (!isExclusiveAccount()) {
+      // Defense in depth: strip any exclusive DOM left from a prior account.
+      EXCLUSIVE_IDS.forEach(function (id) {
+        var el = buildGrid.querySelector('[data-card="' + id + '"]');
+        if (el) el.remove();
+      });
+      return;
+    }
     EXCLUSIVE_IDS.filter(function (id) { return (EXCLUSIVE[id].kind || 'm') === buildTab; }).forEach(function (id) {
       var c = cardOf(id);
       var b = document.createElement('button');
@@ -192,7 +203,13 @@
   var _renderReadyRow = renderReadyRow;
   renderReadyRow = function () {
     _renderReadyRow();
-    if (!account || !account.exclusive || !specialDecks.length) return;
+    if (!isExclusiveAccount() || !specialDecks.length) {
+      var row0 = document.getElementById('readyRow');
+      if (row0) Array.prototype.slice.call(row0.children).forEach(function (b) {
+        if (SPECIAL_DECK_NAMES.some(function (n) { return b.textContent.indexOf(n) >= 0; })) b.remove();
+      });
+      return;
+    }
     var row = document.getElementById('readyRow');
     specialDecks.slice().reverse().forEach(function (sd) {
       var b = document.createElement('button');
@@ -256,7 +273,9 @@
 
   // ---------------------------------------------------------- account -----
   function applyAccount(user) {
+    authChoiceMade = true; guestMode = false;
     account = user;
+    if (!user.exclusive) { specialDeck = null; specialDecks = []; stripExclusiveDeck(); }
     specialDecks = (user.exclusive && user.specialDecks) ? user.specialDecks
       : (user.exclusive && user.specialDeck) ? [user.specialDeck] : [];
     specialDeck = specialDecks[0] || null;
@@ -275,9 +294,32 @@
     }
   }
   function stripExclusiveDeck() {
-    if (myDeckIds.some(function (id) { return EXCLUSIVE[id]; })) {
+    if (isExclusiveAccount()) return;
+    var dirty = myDeckIds.some(function (id) { return EXCLUSIVE[id]; }) ||
+      SPECIAL_DECK_NAMES.indexOf(myDeckName) >= 0;
+    if (dirty) {
       myDeckIds = readyDeck(0); myDeckName = READY[0].name; refreshDeckLine();
     }
+    // Draft/preview may still hold exclusive cards from the previous account
+    // on this device (logout/guest/account switch) — purge them too.
+    var draftDirty = false;
+    Object.keys(draft).forEach(function (id) {
+      if (EXCLUSIVE[id]) { draftTotal -= draft[id]; delete draft[id]; draftDirty = true; }
+    });
+    if (buildPick && EXCLUSIVE[buildPick]) { buildPick = buildTab + '001'; draftDirty = true; }
+    if (draftDirty && typeof draftFrom === 'function' && dirty) draftFrom(myDeckIds);
+    var sub = document.querySelector('.builder .sub2');
+    if (sub) sub.textContent = sub.textContent.replace(' • الكروت الحصرية بتاعتك موجودة في آخر تبويب الوحوش', '');
+    if (greet && greet.textContent.indexOf('الكروت الحصرية') >= 0)
+      greet.textContent = greet.textContent.split(' — ')[0];
+  }
+  function clearAccountState(logoutServer) {
+    var had = !!account;
+    account = null; specialDeck = null; specialDecks = [];
+    stopHeartbeat();
+    stripExclusiveDeck();
+    if (had && logoutServer)
+      api('/api/logout', { method: 'POST', body: '{}' }).catch(function () {});
   }
   function startHeartbeat() {
     stopHeartbeat();
@@ -293,22 +335,47 @@
 
   var _enterGame = enterGame;
   enterGame = function (name) {
-    if (!account) stripExclusiveDeck(); // guest never carries exclusive cards
+    if (guestMode || name === 'ضيف' || !account) {
+      if (guestMode || name === 'ضيف') { account = null; specialDeck = null; specialDecks = []; }
+      stripExclusiveDeck(); // guest/normal never carries exclusive cards
+    }
     _enterGame(name);
-    if (account && account.exclusive)
+    if (isExclusiveAccount())
       greet.textContent = 'أهلًا بيك يا ' + name + ' — الكروت الحصرية مفتوحة ليك في تجهيز الورق';
     startHeartbeat();
   };
   var _doLogout = doLogout;
   doLogout = function () {
+    authChoiceMade = true; guestMode = false;
     if (typeof leaveMatch === 'function' && matchActive) leaveMatch(true);
-    if (account) api('/api/logout', { method: 'POST', body: '{}' }).catch(function () {});
-    account = null;
-    specialDeck = null; specialDecks = [];
-    stopHeartbeat();
-    stripExclusiveDeck();
+    clearAccountState(true);
     _doLogout();
   };
+  // CRITICAL: index.html bound the logout buttons to the ORIGINAL doLogout
+  // function object (addEventListener('click', doLogout)), so the wrapper
+  // above never ran: account/specialDecks/session survived logout, and the
+  // next guest/account on this device inherited Mohamed's private decks.
+  // Intercept in capture phase before the original handler.
+  document.addEventListener('click', function (e) {
+    if (!e.target || (e.target.id !== 'logout' && e.target.id !== 'logoutLobby')) return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    doLogout();
+  }, true);
+  // Guest entry: fully clear any previous account + server session first,
+  // and block the late /api/me auto-login from overriding the guest choice.
+  document.addEventListener('click', function (e) {
+    if (!e.target || e.target.id !== 'guest') return;
+    e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
+    authChoiceMade = true; guestMode = true;
+    if (typeof leaveMatch === 'function' && matchActive) leaveMatch(true);
+    clearAccountState(true);
+    enterGame('ضيف');
+  }, true);
+  // Builder open: purge first if this is not the exclusive account.
+  document.addEventListener('click', function (e) {
+    if (e.target && e.target.id === 'openBuilder' && !isExclusiveAccount())
+      stripExclusiveDeck();
+  }, true);
 
   // ------------------------------------------------------------- form -----
   var emailField = document.getElementById('emailField');
@@ -331,6 +398,7 @@
       show('اكتب إيميل صحيح.', false); emailInput.focus(); return;
     }
     if (password.length < 6) { show('كلمة السر لازم تكون 6 حروف أو أرقام على الأقل.', false); pass.focus(); return; }
+    authChoiceMade = true; guestMode = false;
     submit.disabled = true;
     var path = mode === 'register' ? '/api/register' : '/api/login';
     var payload = mode === 'register'
@@ -863,7 +931,7 @@
 
   // ------------------------------------------------------ auto login ------
   api('/api/me').then(function (data) {
-    if (data.user && form && !form.hidden) {
+    if (!authChoiceMade && !guestMode && data.user && form && !form.hidden) {
       applyAccount(data.user);
       enterGame(data.user.username);
       api('/api/match/current').then(function (d2) {
