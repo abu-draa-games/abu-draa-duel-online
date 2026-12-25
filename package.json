@@ -1,1 +1,15 @@
-{"description":"Abu Draa Duel Online — server version with real accounts, online lobby and challenges. Developer: Mohamed Alnaghi","engines":{"node":">=24"},"main":"server.js","name":"abu-draa-duel-online","private":true,"scripts":{"check":"node --check server.js && node --check db.js && node --check public/online.js","start":"node server.js"},"version":"1.0.0"}
+{
+  "description": "Abu Draa Duel Online — real accounts, lobby, TRUE synced 1v1 duels. Developer: Mohamed Alnaghi",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "server.js",
+  "name": "abu-draa-duel-online",
+  "private": true,
+  "scripts": {
+    "check": "node --check server.js && node --check db.js && node --check duel.js && node --check public/online.js",
+    "start": "node server.js",
+    "test": "node test-duel.js"
+  },
+  "version": "1.1.0"
+}

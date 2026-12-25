@@ -70,3 +70,17 @@ node server.js        # أو npm start
 - `db.js` — التخزين: Postgres اختياري، وإلا SQLite مدمجة، وإلا JSON
 - `public/index.html` — اللعبة الأصلية كما هي + خانة إيميل ونصوص التضحية
 - `public/online.js` — ربط اللعبة بالسيرفر + الكروت الحصرية
+
+
+## Synced 1v1 duels (v1.1.0)
+Challenge accept creates ONE authoritative match on the server (`duel.js`):
+both players join the same match, decks are taken from each player's screen
+at challenge/accept, and every summon/set/spell/trap/attack/phase/end-turn
+is validated and applied server-side. Clients poll `/api/match/current`
+(700ms) and render their perspective (opponent hand/face-down cards hidden);
+actions go to `/api/match/action`. Only the current player can act.
+Disconnect >60s forfeits; exit forfeits; rematch needs both votes and swaps
+who starts. Exclusive god/sealed cards work for Mohamed's account only.
+Matches are in-memory on the single Render instance (accounts/decks persist
+in Postgres). Test: `node test-duel.js` (two simulated accounts, several
+turns, mirror-state assertions).

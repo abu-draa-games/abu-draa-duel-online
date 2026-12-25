@@ -8,6 +8,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { openStore } = require('./db');
+const duel = require('./duel');
 
 const PORT = process.env.PORT || 3000;
 const SESSION_DAYS = 30;
@@ -127,6 +128,15 @@ function validDeck(deck, exclusive) {
   return null;
 }
 
+function matchDeck(user, supplied) {
+  // Client sends its current 40-card deck with the challenge/accept so the
+  // exact deck on screen is used; otherwise the saved deck, else a default.
+  for (const cand of [supplied, user.deck]) {
+    if (Array.isArray(cand) && cand.length === 40 && !validDeck(cand, isExclusive(user))) return cand;
+  }
+  return duel.defaultDeck();
+}
+
 // ------------------------------------------------------------------- API ----
 async function api(req, res, pathname) {
   const method = req.method;
@@ -219,6 +229,7 @@ async function api(req, res, pathname) {
       if (Date.now() - to.lastSeen > ONLINE_WINDOW_MS)
         return sendJson(res, 409, { error: to.username + ' مش أونلاين دلوقتي.' });
       const challenge = await store.createChallenge(user, to);
+      duel.pendingDecks.set(challenge.id, matchDeck(user, body.deck));
       return sendJson(res, 201, { challenge });
     }
 
@@ -238,7 +249,46 @@ async function api(req, res, pathname) {
       const body = await readBody(req);
       const challenge = await store.respondChallenge(Number(body.id), user.id, body.accept === true);
       if (!challenge) return sendJson(res, 404, { error: 'التحدي ده مش موجود أو خلص.' });
-      return sendJson(res, 200, { challenge });
+      let match = null;
+      if (challenge.status === 'accepted') {
+        const from = await store.getUserById(challenge.fromId);
+        const fromDeck = duel.pendingDecks.get(challenge.id) || matchDeck(from, null);
+        duel.pendingDecks.delete(challenge.id);
+        // TRUE synced 1v1: one authoritative match both players join.
+        // Challenger (from) is player 0 and starts; accepter is player 1.
+        const m = duel.createMatch(from, user, fromDeck, matchDeck(user, body.deck));
+        await store.touchPresence(from.id, 'duel');
+        await store.touchPresence(user.id, 'duel');
+        match = duel.stateFor(m, 1);
+      } else {
+        duel.pendingDecks.delete(challenge.id);
+      }
+      return sendJson(res, 200, { challenge, match });
+    }
+
+    if (method === 'GET' && pathname === '/api/match/current') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const m = duel.matchForUser(user.id);
+      if (!m) return sendJson(res, 200, { match: null });
+      const idx = m.players.findIndex((p) => p.userId === user.id);
+      duel.touch(m, idx);
+      return sendJson(res, 200, { match: duel.stateFor(m, idx) });
+    }
+
+    if (method === 'POST' && pathname === '/api/match/action') {
+      const user = await currentUser(req);
+      if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      const body = await readBody(req);
+      const m = duel.matchForUser(user.id);
+      if (!m) return sendJson(res, 404, { error: 'مفيش مبارزة شغالة.' });
+      const idx = m.players.findIndex((p) => p.userId === user.id);
+      const result = duel.applyAction(m, idx, body.action || body);
+      if (typeof result === 'string') return sendJson(res, 400, { error: result, match: duel.stateFor(m, idx) });
+      const cur = (result && result.rematchMatch) || m;
+      const curIdx = cur.players.findIndex((p) => p.userId === user.id);
+      if (cur.over) await store.touchPresence(user.id, 'online');
+      return sendJson(res, 200, { match: duel.stateFor(cur, curIdx) });
     }
 
     return sendJson(res, 404, { error: 'مش موجود.' });

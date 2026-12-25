@@ -4,7 +4,7 @@ services:
     runtime: node
     region: frankfurt
     plan: free
-    buildCommand: "true"
+    buildCommand: "npm install pg"
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:

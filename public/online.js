@@ -16,7 +16,7 @@
     options.headers = { 'Content-Type': 'application/json' };
     return fetch(path, options).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
-        if (!r.ok) throw new Error(data.error || 'حصلت مشكلة، جرّب تاني.');
+        if (!r.ok) { var e = new Error(data.error || 'حصلت مشكلة، جرّب تاني.'); e.data = data; throw e; }
         return data;
       });
     });
@@ -176,13 +176,6 @@
     if (e.target && e.target.id === 'buildAdd' && buildPick && EXCLUSIVE[buildPick] && (draft[buildPick] || 0) >= 1) {
       e.stopPropagation(); e.preventDefault();
     }
-    // Accept/reject challenge: tell the server before the original handler
-    // clears incomingFrom.
-    if (e.target && (e.target.id === 'acceptChallenge' || e.target.id === 'rejectChallenge') &&
-        incomingFrom && incomingFrom.challengeId && account) {
-      api('/api/challenge/respond', { method: 'POST', body: JSON.stringify({
-        id: incomingFrom.challengeId, accept: e.target.id === 'acceptChallenge' }) }).catch(function () {});
-    }
     // Picking a ready deck also saves it to the account.
     if (e.target && e.target.closest && e.target.closest('.ready')) {
       setTimeout(saveDeckToServer, 60);
@@ -228,7 +221,7 @@
     if (!account) return;
     var beat = function () {
       api('/api/heartbeat', { method: 'POST', body: JSON.stringify({
-        status: duel && !duel.hidden ? 'duel' : 'online' }) }).catch(function () {});
+        status: (typeof matchActive !== 'undefined' && matchActive) || (duel && !duel.hidden) ? 'duel' : 'online' }) }).catch(function () {});
     };
     beat();
     heartbeatTimer = setInterval(beat, 15000);
@@ -245,6 +238,7 @@
   };
   var _doLogout = doLogout;
   doLogout = function () {
+    if (typeof leaveMatch === 'function' && matchActive) leaveMatch(true);
     if (account) api('/api/logout', { method: 'POST', body: '{}' }).catch(function () {});
     account = null;
     stopHeartbeat();
@@ -311,7 +305,7 @@
     incomingFrom = null;
     lobbySay('بعت تحدي مبارزة لـ ' + player.name + '، مستني رده…', '');
     renderPlayers();
-    api('/api/challenge', { method: 'POST', body: JSON.stringify({ to: player.name }) })
+    api('/api/challenge', { method: 'POST', body: JSON.stringify({ to: player.name, deck: myDeckIds }) })
       .then(function (data) { pendingChallengeId = data.challenge.id; })
       .catch(function (err) {
         pendingTo = null; pendingChallengeId = null;
@@ -332,6 +326,12 @@
       if (!lobbyPanel.hidden) renderPlayers();
     }).catch(function () {});
     if (!account) return;
+    if (!matchActive) {
+      api('/api/match/current').then(function (data) {
+        if (data.match && !data.match.over && data.match.matchId !== leftMatchId && !lobbyPanel.hidden)
+          enterOnlineMatch(data.match);
+      }).catch(function () {});
+    }
     api('/api/challenges').then(function (data) {
       if (lobbyPanel.hidden) return;
       // Incoming pending challenge -> show the original accept/reject box.
@@ -353,7 +353,7 @@
             duelWith = foe; foe.busy = true;
             lobbySay(foe.name + ' قبل التحدي! جاهزين للمبارزة.', 'ok');
             renderPlayers();
-            setTimeout(function () { enterDuel(foe.name, true, 'lobby'); }, 1000);
+            setTimeout(function () { enterOnlineMatch(); }, 600);
           } else {
             lobbySay(out.status === 'rejected'
               ? foe.name + ' رفض التحدي. جرّب لاعب تاني.'
@@ -383,11 +383,387 @@
     _leaveLobby();
   };
 
+  // ------------------------------------------------- TRUE synced 1v1 -----
+  // Online duels are authoritative on the server: this client only sends
+  // actions and renders the state the server returns. The AI engine
+  // (startAiTurn/aiMain/aiBattle) is never used against a human.
+  var matchActive = false;
+  var matchState = null;
+  var matchPollTimer = null;
+  var leftMatchId = null;
+  var sendingAction = false;
+  var animatingRemote = false;
+  var queuedState = null;
+  var autoPhaseTimer = null;
+  var discWarnedFor = null;
+
+  function dummyCard() {
+    return { id: 'hidden', kind: 'm', atk: 0, def: 0, level: 0, tributes: 0, img: '', label: 'مقلوب' };
+  }
+  function convertSide(v) {
+    var conv = function (slot) {
+      if (!slot) return null;
+      return { card: slot.id ? cardOf(slot.id) : dummyCard(), pos: slot.pos || 'def',
+        faceDown: slot.faceDown, attacked: slot.attacked, boost: slot.boost || 0,
+        justSummoned: false, summonedTurn: slot.summonedTurn || 0,
+        setTurn: slot.setTurn || 0, posChangedTurn: slot.posChangedTurn || 0 };
+    };
+    return { lp: v.lp, deck: new Array(v.deckCount).fill('x'),
+      hand: v.hand.map(function (id) { return id ? cardOf(id) : dummyCard(); }),
+      mon: v.mon.map(conv), st: v.st.map(conv),
+      summoned: v.summoned, normalSummonTurn: v.summoned ? (matchState ? matchState.turnCount : 0) : 0 };
+  }
+  function applyMatchState(st) {
+    if (!st || st.matchId === leftMatchId) return;
+    if (animatingRemote) { queuedState = st; return; }
+    var prev = matchState;
+    // Unchanged poll: keep local UI state (selection, tribute picking,
+    // attack animation) exactly as-is; only surface disconnects.
+    if (prev && prev.matchId === st.matchId && prev.version === st.version) {
+      if (!st.over && !st.opp.connected && discWarnedFor !== st.matchId + ':disc') {
+        discWarnedFor = st.matchId + ':disc';
+        say(st.opp.username + ' انقطع الاتصال عنده… مستنيينه يرجع، ولو مرجعش هتكسب المبارزة', 4000);
+      }
+      return;
+    }
+    var isNew = !prev || prev.matchId !== st.matchId;
+    var versionChanged = isNew || st.version !== prev.version;
+    // Animate the opponent's attack on the pre-attack board, then apply.
+    if (!isNew && versionChanged && st.lastAction && st.lastAction.type === 'attack' &&
+        st.lastAction.by !== st.you && typeof G !== 'undefined' && G && !G.over) {
+      var la = st.lastAction;
+      var aEl = fieldEl('opp', la.attacker);
+      var tEl = la.target >= 0 ? fieldEl('me', la.target) : document.querySelector('.lp-box.bottom');
+      if (aEl) {
+        animatingRemote = true;
+        if (la.trapId) setTimeout(function () { revealCardFx(cardOf(la.trapId), 'فخك اتفعّل!'); }, 520);
+        attackFx(aEl, tEl, { amount: la.damage || 0,
+          at: la.damageTo === st.you ? 'target' : 'attacker',
+          destroyed: la.destroyed === 'target' ? 'attacker' : la.destroyed === 'attacker' ? 'target' : la.destroyed },
+          function () {
+            animatingRemote = false;
+            var next = queuedState || st; queuedState = null;
+            matchState = prev; // so version diff/fx logic runs for real
+            applyMatchState(next);
+          }, cardOf(la.cardId), false);
+        return;
+      }
+    }
+    matchState = st;
+    matchActive = true;
+    var keepSel = !versionChanged && typeof G !== 'undefined' && G;
+    var selHand = keepSel ? G.selHand : -1, selMon = keepSel ? G.selMon : -1;
+    var tribute = keepSel ? G.tribute : null;
+    G = { me: convertSide(st.me), opp: convertSide(st.opp),
+      turn: st.myTurn ? 'me' : 'opp', phase: st.phase, busy: false, over: st.over,
+      selHand: selHand, selMon: selMon, tribute: tribute,
+      discardMode: st.myTurn && st.phase === 'EP' && st.me.handCount > 6 && !st.over,
+      deckOut: null, oppName: st.opp.username, online: true,
+      aiDeckName: '', turnCount: st.turnCount };
+    playerName = st.me.username;
+    duelWith = { name: st.opp.username, busy: true };
+    form.hidden = true; modePanel.hidden = true; lobbyPanel.hidden = true;
+    duel.hidden = false; waiting.hidden = true;
+    if (isNew || !prev || prev.phase !== st.phase || prev.myTurn !== st.myTurn) setPhase(st.phase);
+    else render();
+    if (versionChanged && st.message && !isNew) say(st.message, 3200);
+    if (isNew) {
+      endOverlay.hidden = true;
+      if (st.me.hand.length) showPreview(G.me.hand[0]);
+      say(st.myTurn ? 'المبارزة بدأت! دورك إنت الأول ضد ' + st.opp.username
+        : 'المبارزة بدأت! دور ' + st.opp.username + ' الأول، استنى دورك', 3600);
+      setTimeout(function () { yugiSay('start', true); }, 650);
+    }
+    // Remote/local action flourishes (visual only; state already synced).
+    if (versionChanged && !isNew && st.lastAction) {
+      var a = st.lastAction, mine = a.by === st.you;
+      if (a.type === 'summon' && !a.faceDown && a.cardId) {
+        showPreview(cardOf(a.cardId));
+        summonFx(mine ? 'me' : 'opp', a.slot);
+        if (mine) yugiSay(cardOf(a.cardId).atk >= 2500 ? 'bigSummon' : 'summon', true);
+        else if (cardOf(a.cardId).atk >= 2700) yugiSay('foeStrong');
+      } else if (a.type === 'summon' && a.faceDown && mine) yugiSay('setCard');
+      else if (a.type === 'spell' && a.cardId) {
+        revealCardFx(cardOf(a.cardId), mine ? 'سحرك اتفعّل!' : 'سحر الخصم اتفعّل!');
+        if (mine) yugiSay('spell');
+      } else if (a.type === 'flip' && a.cardId) showPreview(cardOf(a.cardId));
+      else if (a.type === 'attack' && a.trapId && mine)
+        revealCardFx(cardOf(a.trapId), 'فخ الخصم اتفعّل!');
+      if (a.type === 'turn' && st.myTurn && !st.over)
+        setTimeout(function () { if (matchActive && G && !G.over) yugiSay('turn', true); }, 500);
+    }
+    if (!st.over && !st.opp.connected && discWarnedFor !== st.matchId + ':' + st.version) {
+      discWarnedFor = st.matchId + ':' + st.version;
+      say(st.opp.username + ' انقطع الاتصال عنده… مستنيينه يرجع، ولو مرجعش هتكسب المبارزة', 4000);
+    }
+    if (st.over) {
+      var won = st.winner === 'me';
+      yugiSay(won ? 'win' : 'lose', true);
+      document.getElementById('endTitle').textContent = won ? 'كسبت المبارزة! 🏆' : 'خسرت المبارزة';
+      document.getElementById('endSub').textContent = st.reason || '';
+      document.getElementById('rematch').textContent =
+        st.me.rematch && !st.opp.rematch ? 'مستني ' + st.opp.username + ' يوافق على مبارزة تانية…' : 'مبارزة تانية';
+      endOverlay.hidden = false;
+      render();
+    } else {
+      endOverlay.hidden = true;
+    }
+    // DP/SP auto-advance (server also does this as a backstop).
+    clearTimeout(autoPhaseTimer);
+    if (st.myTurn && !st.over && (st.phase === 'DP' || st.phase === 'SP')) {
+      var v = st.version;
+      autoPhaseTimer = setTimeout(function () {
+        if (matchActive && matchState && matchState.version === v) sendAction({ type: 'advance' });
+      }, 1300);
+    }
+  }
+  function sendAction(action) {
+    if (!matchActive || sendingAction) return Promise.resolve();
+    sendingAction = true;
+    return api('/api/match/action', { method: 'POST', body: JSON.stringify({ action: action }) })
+      .then(function (data) { sendingAction = false; if (data.match) applyMatchState(data.match); })
+      .catch(function (err) {
+        sendingAction = false;
+        if (err.data && err.data.match) applyMatchState(err.data.match);
+        say(err.message, 3200);
+      });
+  }
+  function pollMatch() {
+    if (!account) return;
+    api('/api/match/current').then(function (data) {
+      if (data.match) applyMatchState(data.match);
+      else if (matchActive && matchState && !matchState.over) {
+        matchActive = false;
+        say('المبارزة انتهت من السيرفر', 3200);
+      }
+    }).catch(function () {});
+  }
+  function startMatchPoll() {
+    if (matchPollTimer) clearInterval(matchPollTimer);
+    matchPollTimer = setInterval(pollMatch, 700);
+  }
+  function stopMatchPoll() {
+    if (matchPollTimer) clearInterval(matchPollTimer);
+    matchPollTimer = null;
+    clearTimeout(autoPhaseTimer);
+  }
+  function enterOnlineMatch(state) {
+    if (state) { applyMatchState(state); startMatchPoll(); return; }
+    api('/api/match/current').then(function (data) {
+      if (data.match) { applyMatchState(data.match); startMatchPoll(); }
+      else lobbySay('المبارزة لسه بتتجهز على السيرفر، استنى ثواني…', '');
+    }).catch(function (err) { lobbySay(err.message, 'err'); });
+  }
+  function leaveMatch(forfeit) {
+    if (matchState) leftMatchId = matchState.matchId;
+    if (forfeit && matchActive && matchState && !matchState.over) {
+      api('/api/match/action', { method: 'POST',
+        body: JSON.stringify({ action: { type: 'forfeit' } }) }).catch(function () {});
+    }
+    matchActive = false; matchState = null; duelWith = null;
+    stopMatchPoll();
+  }
+
+  // Online entry NEVER falls through to the AI duel.
+  var _enterDuel = enterDuel;
+  enterDuel = function (opponent, online, returnTo) {
+    if (online && account) { enterOnlineMatch(); return; }
+    _enterDuel(opponent, online, returnTo);
+  };
+
+  // Accept/reject: server creates the shared match on accept.
+  document.addEventListener('click', function (e) {
+    if (!e.target || !account || !incomingFrom || !incomingFrom.challengeId) return;
+    if (e.target.id !== 'acceptChallenge' && e.target.id !== 'rejectChallenge') return;
+    e.preventDefault(); e.stopPropagation();
+    var accept = e.target.id === 'acceptChallenge';
+    var id = incomingFrom.challengeId, foeName = incomingFrom.name;
+    incoming.hidden = true; incomingFrom = null;
+    api('/api/challenge/respond', { method: 'POST',
+      body: JSON.stringify({ id: id, accept: accept, deck: myDeckIds }) })
+      .then(function (data) {
+        if (accept && data.match) {
+          lobbySay('قبلت تحدي ' + foeName + '! المبارزة الحقيقية بدأت.', 'ok');
+          enterOnlineMatch(data.match);
+        } else if (accept) {
+          lobbySay('قبلت التحدي، بنجهز المبارزة…', 'ok');
+          enterOnlineMatch();
+        } else {
+          lobbySay('رفضت تحدي ' + foeName + '.', '');
+          renderPlayers();
+        }
+      })
+      .catch(function (err) { lobbySay(err.message, 'err'); renderPlayers(); });
+  }, true);
+
+  // Exit / rematch / logout while in a real match.
+  document.addEventListener('click', function (e) {
+    if (!e.target || !matchActive) return;
+    if (e.target.id === 'rematch') {
+      e.preventDefault(); e.stopPropagation();
+      sendAction({ type: 'rematch' });
+    } else if (e.target.id === 'duelExit' || e.target.id === 'endExit') {
+      leaveMatch(true); // forfeits if still playing; original handler shows lobby
+    }
+  }, true);
+
+  // ---- action hooks: same UI, but every mutation goes to the server ----
+  var _summonFromHand = summonFromHand;
+  summonFromHand = function (i, pos, faceDown) {
+    if (!matchActive) return _summonFromHand(i, pos, faceDown);
+    clearSelection();
+    sendAction({ type: 'summon', handIdx: i, pos: pos, faceDown: !!faceDown, tributes: [] });
+  };
+  var _completeTribute = completeTribute;
+  completeTribute = function () {
+    if (!matchActive) return _completeTribute();
+    var tr = G && G.tribute;
+    if (!tr) return;
+    var action = { type: 'summon', handIdx: tr.handIdx, pos: tr.pos,
+      faceDown: !!tr.faceDown, tributes: tr.picked.slice() };
+    G.tribute = null; clearSelection();
+    sendAction(action);
+  };
+  var _setFromHand = setFromHand;
+  setFromHand = function (i) {
+    if (!matchActive) return _setFromHand(i);
+    clearSelection();
+    sendAction({ type: 'set', handIdx: i });
+  };
+  var _activateSpellFromHand = activateSpellFromHand;
+  activateSpellFromHand = function (i) {
+    if (!matchActive) return _activateSpellFromHand(i);
+    clearSelection();
+    sendAction({ type: 'spell', handIdx: i });
+  };
+  var _advancePhase = advancePhase;
+  advancePhase = function () {
+    if (!matchActive) return _advancePhase();
+    if (!G || G.over || G.turn !== 'me') return;
+    if (G.phase === 'EP' && G.me.hand.length > 6) {
+      G.discardMode = true;
+      say('إيدك فيها ' + G.me.hand.length + ' كروت، والحد 6. دوس على كارت ترميه.', 3000);
+      render(); return;
+    }
+    sendAction({ type: 'advance' });
+  };
+  var _goToPhase = goToPhase;
+  goToPhase = function (target) {
+    if (!matchActive) return _goToPhase(target);
+    if (!G || G.over || G.turn !== 'me') return;
+    if (G.discardMode) { say('ارمي كارت الأول عشان إيدك تبقى 6'); return; }
+    sendAction({ type: 'phase', phase: target });
+  };
+  var _tryAttack = tryAttack;
+  tryAttack = function (myIdx, targetIdx) {
+    if (!matchActive) return _tryAttack(myIdx, targetIdx);
+    if (!G || G.over || G.busy || G.turn !== 'me' || G.phase !== 'BP') return;
+    var atkSlot = G.me.mon[myIdx];
+    if (!atkSlot || atkSlot.attacked) return;
+    if (targetIdx < 0 && G.opp.mon.some(function (x) { return !!x; })) {
+      say('لازم تهاجم وحوش الخصم الأول، الهجوم المباشر بس لو معندوش وحوش'); return;
+    }
+    clearSelection();
+    yugiSay(targetIdx < 0 ? 'directAttack' : 'attack', true);
+    var aEl = fieldEl('me', myIdx);
+    var tEl = targetIdx >= 0 ? fieldEl('opp', targetIdx) : document.querySelector('.lp-box.top');
+    var preview = battlePreview(G.me, G.opp, myIdx, targetIdx);
+    var leftId = matchState && matchState.matchId;
+    attackFx(aEl, tEl, preview, function () {
+      if (matchActive && matchState && matchState.matchId === leftId)
+        sendAction({ type: 'attack', attacker: myIdx, target: targetIdx });
+    }, atkSlot.card, true);
+  };
+  var _onHandClick = onHandClick;
+  onHandClick = function (i) {
+    if (matchActive && G && G.discardMode && G.turn === 'me' && !G.over) {
+      sendAction({ type: 'discard', handIdx: i });
+      return;
+    }
+    return _onHandClick(i);
+  };
+  var _onFieldClick = onFieldClick;
+  onFieldClick = function (sideKey, kind, idx) {
+    if (!matchActive) return _onFieldClick(sideKey, kind, idx);
+    if (!G || G.over || G.busy) return;
+    var side = sideKey === 'me' ? G.me : G.opp;
+    var slot = kind === 'mon' ? side.mon[idx] : side.st[idx];
+    if (G.turn !== 'me') {
+      if (slot && !(sideKey === 'opp' && slot.faceDown)) showPreview(slot.card);
+      say('دور ' + G.oppName + ' دلوقتي، استنى دورك');
+      return;
+    }
+    if (G.tribute) {
+      if (sideKey === 'me' && kind === 'mon' && slot) {
+        var at = G.tribute.picked.indexOf(idx);
+        if (at >= 0) G.tribute.picked.splice(at, 1);
+        else G.tribute.picked.push(idx);
+        if (G.tribute.picked.length >= G.tribute.need) { completeTribute(); return; }
+        say('اخترت ' + G.tribute.picked.length + ' من ' + G.tribute.need + ' للتضحية، كمّل اختيارك');
+        render();
+      } else say('دوس على وحوشك إنت في المربعات اللي فوق عشان تضحي بيهم');
+      return;
+    }
+    if (!slot) {
+      if (sideKey === 'opp' && kind === 'mon' && G.phase === 'BP' && G.selMon >= 0) tryAttack(G.selMon, -1);
+      return;
+    }
+    if (!(sideKey === 'opp' && slot.faceDown)) showPreview(slot.card);
+    if (sideKey === 'me' && kind === 'mon') {
+      if (G.phase === 'BP') {
+        if (slot.faceDown) { say('الوحش مقلوب في وضع الدفاع، اقلبه في المرحلة الرئيسية الأول'); return; }
+        if (slot.pos !== 'atk') { say('الوحش في وضع الدفاع، مينفعش يهاجم'); return; }
+        if (slot.attacked) { say('الوحش ده هاجم الدور ده خلاص'); return; }
+        G.selMon = idx; G.selHand = -1;
+        var hasTarget = G.opp.mon.some(function (x) { return !!x; });
+        showActions(hasTarget ? [] : [{ label: 'هجوم مباشر!', fn: function () { tryAttack(idx, -1); } }]);
+        say(hasTarget ? 'اختار وحش الخصم اللي هتهاجمه' : 'مفيش وحوش عند الخصم، اهجم مباشرة على نقاط حياته!');
+        render();
+      } else if (inMain()) {
+        G.selMon = idx; G.selHand = -1;
+        if (slot.faceDown) {
+          if (slot.setTurn >= G.turnCount) { showActions([]); say('لسه حاطط الوحش مقلوب الدور ده، تقدر تقلبه من الدور اللي جاي'); }
+          else showActions([{ label: 'قلب واستدعاء هجوم ★' + slot.card.level,
+            fn: function () { clearSelection(); sendAction({ type: 'flip', slot: idx }); } }]);
+        } else if (slot.attacked) { showActions([]); say('الوحش هاجم الدور ده، مينفعش تغيّر وضعه بعد الهجوم'); }
+        else if (slot.summonedTurn >= G.turnCount) { showActions([]); say('الوحش لسه مستدعى الدور ده، تغيير الوضع من الدور اللي جاي'); }
+        else if (slot.posChangedTurn === G.turnCount) { showActions([]); say('غيّرت وضع الوحش الدور ده خلاص'); }
+        else showActions([{ label: slot.pos === 'atk' ? 'حوّله دفاع' : 'حوّله هجوم', alt: true,
+          fn: function () { clearSelection(); sendAction({ type: 'pos', slot: idx }); } }]);
+        render();
+      }
+    } else if (sideKey === 'opp' && kind === 'mon') {
+      if (G.phase === 'BP' && G.selMon >= 0) tryAttack(G.selMon, idx);
+      else if (slot.faceDown) say('وحش ' + G.oppName + ' مقلوب في وضع الدفاع، قوته هتبان لما تهاجمه');
+      else say('وحش ' + G.oppName + ' ★' + slot.card.level + ' ATK/' + slot.card.atk + ' DEF/' + slot.card.def);
+    } else if (sideKey === 'me' && kind === 'st' && slot.faceDown && slot.card.kind === 's' && inMain()) {
+      if (slot.setTurn >= G.turnCount) { showActions([]); say('مينفعش تفعّل السحر في نفس الدور اللي حطيته فيه مقلوب'); }
+      else {
+        var block = spellBlockReason(slot.card, G.me, G.opp);
+        if (block) { showActions([]); say(block); }
+        else showActions([{ label: 'تفعيل السحر',
+          fn: function () { clearSelection(); sendAction({ type: 'spell', fromField: idx }); } }]);
+      }
+      render();
+    } else if (sideKey === 'me' && kind === 'st' && slot.faceDown && slot.card.kind === 't') {
+      say('فخك المقلوب جاهز، هيتفعل لوحده لما ' + G.oppName + ' يهاجم');
+    }
+  };
+  // Server decides the end (incl. sealed-one win) in online matches.
+  var _checkEndOnline = checkEnd;
+  checkEnd = function () {
+    if (matchActive) return !!(matchState && matchState.over);
+    return _checkEndOnline();
+  };
+
   // ------------------------------------------------------ auto login ------
   api('/api/me').then(function (data) {
     if (data.user && form && !form.hidden) {
       applyAccount(data.user);
       enterGame(data.user.username);
+      api('/api/match/current').then(function (d2) {
+        if (d2.match && !d2.match.over) enterOnlineMatch(d2.match);
+      }).catch(function () {});
     }
   }).catch(function () { /* not logged in: normal login screen */ });
 })();
