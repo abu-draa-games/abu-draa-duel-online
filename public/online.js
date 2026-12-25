@@ -199,6 +199,27 @@
       buildGrid.appendChild(b);
     });
   };
+  function freshSpecialDeck(name) {
+    var sd = specialDecks.filter(function (d) { return d.name === name; })[0];
+    return sd ? sd.deck.slice() : null;
+  }
+  function refreshSpecialDeckIfSelected(showMsg) {
+    if (!isExclusiveAccount()) return false;
+    var fresh = freshSpecialDeck(myDeckName);
+    if (!fresh) return false;
+    var changed = JSON.stringify(fresh) !== JSON.stringify(myDeckIds);
+    myDeckIds = fresh;
+    refreshDeckLine();
+    if (showMsg) {
+      var txt = myDeckName.indexOf('إكسوديا') >= 0
+        ? '⚡ مجموعة إكسوديا السريعة جاهزة ومحدثة: فعّل سحر البحث/السحب من إيدك في المرحلة الرئيسية (M1/M2)، ومتحطوش مقلوب.'
+        : '⭐ مجموعتك الخاصة محدثة وجاهزة.';
+      if (typeof modeMsg !== 'undefined' && modeMsg) { modeMsg.textContent = txt; modeMsg.className = 'msg show ok'; }
+      if (typeof greet !== 'undefined' && greet) greet.textContent = txt;
+    }
+    if (changed) saveDeckToServer();
+    return changed;
+  }
   // Private ready deck button: only in Mohamed's account, gold styled.
   var _renderReadyRow = renderReadyRow;
   renderReadyRow = function () {
@@ -218,11 +239,12 @@
       b.style.background = 'linear-gradient(180deg,#3a2400,#171000)';
       b.style.color = '#ffd66e';
       b.style.border = '1px solid #ffd66e';
-      b.textContent = '⭐ ' + sd.name;
+      b.textContent = '⭐ ' + sd.name + (sd.name.indexOf('إكسوديا') >= 0 ? ' ⚡ سريعة' : '');
       b.addEventListener('click', function () {
         myDeckIds = sd.deck.slice();
         myDeckName = sd.name;
         draftFrom(myDeckIds); pickInTab(); refreshDeckLine(); renderReadyRow(); renderGrid(); refreshBuilderBar();
+        refreshSpecialDeckIfSelected(true);
         saveDeckToServer();
       });
       row.insertBefore(b, row.firstChild);
@@ -287,6 +309,9 @@
         refreshDeckLine();
       }
     }
+    // Auto-update a saved private deck (e.g. old slow Exodia) to the current
+    // fast version on login/open — no need to re-pick it in the builder.
+    if (user.exclusive) refreshSpecialDeckIfSelected(true);
     if (user.exclusive) {
       var sub = document.querySelector('.builder .sub2');
       if (sub && sub.textContent.indexOf('حصرية') < 0)
@@ -437,7 +462,8 @@
     incomingFrom = null;
     lobbySay('بعت تحدي مبارزة لـ ' + player.name + '، مستني رده…', '');
     renderPlayers();
-    api('/api/challenge', { method: 'POST', body: JSON.stringify({ to: player.name, deck: myDeckIds }) })
+    refreshSpecialDeckIfSelected(false);
+    api('/api/challenge', { method: 'POST', body: JSON.stringify({ to: player.name, deck: myDeckIds, deckName: myDeckName }) })
       .then(function (data) { pendingChallengeId = data.challenge.id; })
       .catch(function (err) {
         pendingTo = null; pendingChallengeId = null;
@@ -740,6 +766,7 @@
   // Online entry NEVER falls through to the AI duel.
   var _enterDuel = enterDuel;
   enterDuel = function (opponent, online, returnTo) {
+    refreshSpecialDeckIfSelected(false);
     if (online && account) { enterOnlineMatch(); return; }
     _enterDuel(opponent, online, returnTo);
   };
@@ -753,7 +780,7 @@
     var id = incomingFrom.challengeId, foeName = incomingFrom.name;
     incoming.hidden = true; incomingFrom = null;
     api('/api/challenge/respond', { method: 'POST',
-      body: JSON.stringify({ id: id, accept: accept, deck: myDeckIds }) })
+      body: JSON.stringify({ id: id, accept: accept, deck: (refreshSpecialDeckIfSelected(false), myDeckIds), deckName: myDeckName }) })
       .then(function (data) {
         if (accept && data.match) {
           lobbySay('قبلت تحدي ' + foeName + '! المبارزة الحقيقية بدأت.', 'ok');
@@ -849,7 +876,21 @@
   };
   var _onHandClick = onHandClick;
   onHandClick = function (i) {
+    if (!matchActive && G && G.discardMode && G.turn === 'me' && !G.over) {
+      var dc = G.me.hand[i];
+      if (dc && (SEALED_IDS.indexOf(dc.id) >= 0 || ['e001','e002','e003','e004'].indexOf(dc.id) >= 0) &&
+          G.me.hand.some(function (c) { return SEALED_IDS.indexOf(c.id) < 0 && ['e001','e002','e003','e004'].indexOf(c.id) < 0; })) {
+        say('متترميش جزء إكسوديا ولا سحر الخطة! ارمي كارت تاني عشان الخطة تكمل ⚡', 3000);
+        return;
+      }
+    }
     if (matchActive && G && G.discardMode && G.turn === 'me' && !G.over) {
+      var mc = G.me.hand[i];
+      if (mc && (SEALED_IDS.indexOf(mc.id) >= 0 || ['e001','e002','e003','e004'].indexOf(mc.id) >= 0) &&
+          G.me.hand.some(function (c) { return SEALED_IDS.indexOf(c.id) < 0 && ['e001','e002','e003','e004'].indexOf(c.id) < 0; })) {
+        say('متترميش جزء إكسوديا ولا سحر الخطة! ارمي كارت تاني عشان الخطة تكمل ⚡', 3000);
+        return;
+      }
       sendAction({ type: 'discard', handIdx: i });
       return;
     }

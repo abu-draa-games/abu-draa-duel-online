@@ -47,6 +47,7 @@ const EXODIA_DECK = [
   't002', 't006', 't010',   // تدمير المهاجم
   't003',                  // تنصيف هجوم
 ];
+const SPECIAL_DECK_VERSION = 'fast-exodia-v1.4';
 const SPECIAL_DECKS = [
   { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK },
   { name: EXODIA_DECK_NAME, deck: EXODIA_DECK },
@@ -105,11 +106,37 @@ function isExclusive(user) {
   return String(user.email || '').toLowerCase() === EXCLUSIVE_EMAIL ||
     String(user.username || '').trim() === EXCLUSIVE_USERNAME;
 }
+function currentSpecialDeck(name) {
+  const sd = SPECIAL_DECKS.find((d) => d.name === name);
+  return sd ? sd.deck.slice() : null;
+}
+function looksLikeOldExodia(deck) {
+  if (!Array.isArray(deck)) return false;
+  const has = (id) => deck.includes(id);
+  // Pre-v1.4 saved Exodia deck: sealed parts + old engine, no e004 نداء المختوم.
+  return ['x001','x002','x003','x004','x005','e001','e002','e003'].every(has) && !has('e004');
+}
+function migratedDeck(user) {
+  if (!isExclusive(user)) return { deck: user.deck || null, updated: false };
+  const fresh = currentSpecialDeck(user.deckName);
+  if (fresh) return { deck: fresh, updated: JSON.stringify(fresh) !== JSON.stringify(user.deck || []) };
+  if (looksLikeOldExodia(user.deck)) return { deck: EXODIA_DECK.slice(), updated: true, name: EXODIA_DECK_NAME };
+  return { deck: user.deck || null, updated: false };
+}
+async function persistMigratedDeck(user) {
+  const m = migratedDeck(user);
+  if (m.updated) {
+    user.deck = m.deck; if (m.name) user.deckName = m.name;
+    try { await store.saveDeck(user.id, user.deck, user.deckName); } catch {}
+  }
+  return m;
+}
 function publicUser(user) {
   const exclusive = isExclusive(user);
   // Defense in depth: a non-exclusive account never receives exclusive card
   // ids or a private deck name, even if its saved deck somehow contains them.
-  const deck = exclusive ? (user.deck || null)
+  const mig = migratedDeck(user);
+  const deck = exclusive ? mig.deck
     : (Array.isArray(user.deck) ? user.deck.filter((id) => !EXCLUSIVE_IDS.includes(id)) : null);
   const deckName = (!exclusive && SPECIAL_DECKS.some((d) => d.name === user.deckName))
     ? null : (user.deckName || null);
@@ -118,7 +145,9 @@ function publicUser(user) {
     email: user.email,
     exclusive,
     deck,
-    deckName,
+    deckName: exclusive && mig.name ? mig.name : deckName,
+    deckUpdated: exclusive && mig.updated,
+    specialDeckVersion: exclusive ? SPECIAL_DECK_VERSION : null,
     // Private ready deck: exclusive account only, never sent to anyone else.
     specialDeck: exclusive ? { name: SPECIAL_DECK_NAME, deck: SPECIAL_DECK.slice() } : null,
     specialDecks: exclusive
@@ -174,9 +203,14 @@ function validDeck(deck, exclusive) {
   return null;
 }
 
-function matchDeck(user, supplied) {
+function matchDeck(user, supplied, suppliedName) {
   // Client sends its current 40-card deck with the challenge/accept so the
   // exact deck on screen is used; otherwise the saved deck, else a default.
+  if (isExclusive(user)) {
+    const fresh = currentSpecialDeck(suppliedName) || currentSpecialDeck(user.deckName);
+    if (fresh) return fresh;
+    if (looksLikeOldExodia(supplied) || looksLikeOldExodia(user.deck)) return EXODIA_DECK.slice();
+  }
   for (const cand of [supplied, user.deck]) {
     if (Array.isArray(cand) && cand.length === 40 && !validDeck(cand, isExclusive(user))) return cand;
   }
@@ -215,6 +249,7 @@ async function api(req, res, pathname) {
       const user = await store.getUserByLogin(login);
       if (!user || !verifyPassword(password, user.passHash))
         return sendJson(res, 401, { error: 'اسم المستخدم أو كلمة السر غلط.' });
+      await persistMigratedDeck(user);
       await store.touchPresence(user.id, 'online');
       await startSession(req, res, user.id);
       return sendJson(res, 200, { user: publicUser(user) });
@@ -262,6 +297,7 @@ async function api(req, res, pathname) {
     if (method === 'GET' && pathname === '/api/me') {
       const user = await currentUser(req);
       if (!user) return sendJson(res, 401, { error: 'مش مسجل دخول.' });
+      await persistMigratedDeck(user);
       return sendJson(res, 200, { user: publicUser(user) });
     }
 
@@ -289,8 +325,11 @@ async function api(req, res, pathname) {
       const deckName = cleanUsername(body.deckName).slice(0, 60) || null;
       if (!isExclusive(user) && SPECIAL_DECKS.some((d) => d.name === deckName))
         return sendJson(res, 400, { error: 'المجموعة دي خاصة ومش متاحة لحسابك.' });
-      await store.saveDeck(user.id, body.deck, deckName);
-      return sendJson(res, 200, { ok: true, deck: body.deck, deckName });
+      const fresh = isExclusive(user) ? currentSpecialDeck(deckName) : null;
+      const deckToSave = fresh || (isExclusive(user) && looksLikeOldExodia(body.deck) ? EXODIA_DECK.slice() : body.deck);
+      const nameToSave = !fresh && deckToSave !== body.deck ? EXODIA_DECK_NAME : deckName;
+      await store.saveDeck(user.id, deckToSave, nameToSave);
+      return sendJson(res, 200, { ok: true, deck: deckToSave, deckName: nameToSave, deckUpdated: deckToSave !== body.deck });
     }
     if (method === 'GET' && pathname === '/api/deck') {
       const user = await currentUser(req);
@@ -310,7 +349,7 @@ async function api(req, res, pathname) {
       if (Date.now() - to.lastSeen > ONLINE_WINDOW_MS)
         return sendJson(res, 409, { error: to.username + ' مش أونلاين دلوقتي.' });
       const challenge = await store.createChallenge(user, to);
-      duel.pendingDecks.set(challenge.id, matchDeck(user, body.deck));
+      duel.pendingDecks.set(challenge.id, matchDeck(user, body.deck, body.deckName));
       return sendJson(res, 201, { challenge });
     }
 
@@ -337,7 +376,7 @@ async function api(req, res, pathname) {
         duel.pendingDecks.delete(challenge.id);
         // TRUE synced 1v1: one authoritative match both players join.
         // Challenger (from) is player 0 and starts; accepter is player 1.
-        const m = duel.createMatch(from, user, fromDeck, matchDeck(user, body.deck));
+        const m = duel.createMatch(from, user, fromDeck, matchDeck(user, body.deck, body.deckName));
         await store.touchPresence(from.id, 'duel');
         await store.touchPresence(user.id, 'duel');
         match = duel.stateFor(m, 1);

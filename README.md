@@ -110,3 +110,8 @@ monster's attack is declared exactly once. Tests: `node test-trap.js`
 ## v1.4.1 — exclusive leak fix
 
 Logout/guest/account-switch on the same device no longer inherit Mohamed's private decks or exclusive cards. Root cause: logout buttons were bound to the original `doLogout` function object, so the online wrapper (clearing account/specialDecks/session) never ran. Client now intercepts logout + guest in capture phase, purges exclusive deck/draft/DOM, blocks late auto-login overriding guest, and the server strips exclusive ids/private names from non-exclusive saved decks. Regression: `node test-leak.js`.
+
+
+## v1.4.2 — Exodia deck auto-update
+
+A saved private deck (old slow «مجموعة إكسوديا 🧩» included) auto-updates to the current fast version on login/`/api/me`, on save, when selected in the builder, and before AI/online duels (server also replaces an old Exodia deck sent with a challenge). The builder button reads «مجموعة إكسوديا 🧩 ⚡ سريعة» and a message tells Mohamed to activate search/draw spells from hand in M1/M2, not set them. Discard mode protects sealed parts/engine spells. Regression: `node test-exodia-actual.js` (full synced duels: median assembly turn 2, 66% by turn 3; saved old deck migrates to e004×3).
