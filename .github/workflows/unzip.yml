@@ -1,8 +1,5 @@
 name: Unzip
 on:
-  push:
-    paths:
-      - "abu-draa-duel-online.zip"
   workflow_dispatch:
 permissions:
   contents: write
@@ -14,6 +11,8 @@ jobs:
       - name: Unzip and replace files
         run: |
           set -e
+          curl -fL -o abu-draa-duel-online.zip "https://github.com/abu-draa-games/abu-draa-duel-online/releases/download/update-2026-12-25/abu-draa-duel-online.zip"
+          ls -lh abu-draa-duel-online.zip
           rm -rf /tmp/extract && mkdir -p /tmp/extract
           unzip -o abu-draa-duel-online.zip -d /tmp/extract
           SRC=/tmp/extract
