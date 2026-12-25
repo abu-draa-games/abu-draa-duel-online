@@ -1,0 +1,22 @@
+name: Unzip
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and unzip
+        run: |
+          curl -L -o /tmp/update.zip "https://github.com/abu-draa-games/abu-draa-duel-online/releases/download/update-2026-12-25-4/abu-draa-duel-online.zip"
+          mkdir -p /tmp/update && unzip -o /tmp/update.zip -d /tmp/update
+          SRC=$(find /tmp/update -maxdepth 2 -name package.json -printf '%h\n' | head -1)
+          echo "Source: $SRC"
+          rsync -a --delete --exclude='.git/' --exclude='.github/' "$SRC/" ./
+          rm -rf .github
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update abu-draa-duel-online v1.4.0 Fast Exodia deck" || echo "No changes"
+          git push
