@@ -1,0 +1,25 @@
+name: Unzip
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  unzip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and unzip release asset
+        run: |
+          curl -L -o /tmp/update.zip "https://github.com/abu-draa-games/abu-draa-duel-online/releases/download/update-2026-12-25-3/abu-draa-duel-online.zip"
+          mkdir -p /tmp/update
+          unzip -o /tmp/update.zip -d /tmp/update
+          if [ -f /tmp/update/server.js ]; then SRC=/tmp/update; else SRC=$(dirname "$(find /tmp/update -maxdepth 3 -name server.js | head -n1)"); fi
+          echo "Source dir: $SRC"
+          rsync -a --delete --exclude='.git/' --exclude='.gitignore' "$SRC"/ ./
+          rm -rf .github
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Update from release asset zip" || echo "No changes to commit"
+          git push
